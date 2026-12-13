@@ -1,5 +1,5 @@
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
-index 9824225..9a665ca 100644
+index 9824225..f6bbb25 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
 @@ -347,6 +347,7 @@ import com.metrolist.shared.ui.navigation.AdaptiveFormFactor
@@ -58,19 +58,20 @@ index 9824225..9a665ca 100644
          val visibleMiniPlayerContentInset =
              (if (shouldRenderMiniPlayer) miniPlayerHeight + miniPlayerBottomSpacing else 0.dp) + floatingContentInset
          val miniPlayerContentInset = {
-@@ -1455,6 +1464,11 @@ fun MetrolistApp(
+@@ -1455,6 +1464,12 @@ fun MetrolistApp(
                                  containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
                                  onSearchLongClick = { navigator.navigate(Screen.Recognition) },
                                  floatingNavigation = useFloatingNavBar,
 +                                navigationBarCard = useCardNavBar,
 +                                navigationBarExpansion = { playerBottomSheetState.progress },
++                                navigationBarPaired = shouldRenderMiniPlayer && !playerBottomSheetState.isDismissed,
 +                                navigationBarBlurColor =
 +                                    (if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface)
 +                                        .takeIf { useBlurNavBar },
                                  onFloatingNavigationOccupiedHeightChanged = {
                                      floatingNavBarHeight = it
                                  },
-@@ -1501,7 +1515,7 @@ fun MetrolistApp(
+@@ -1501,7 +1516,7 @@ fun MetrolistApp(
                                      Modifier
                                          .fillMaxSize()
                                          .onSizeChanged { size ->
@@ -79,7 +80,7 @@ index 9824225..9a665ca 100644
                                                  navigationBarContentInset =
                                                      calculateNavigationContentInset(maxHeight, with(density) { size.height.toDp() })
                                              }
-@@ -1885,7 +1899,7 @@ fun MetrolistApp(
+@@ -1885,7 +1900,7 @@ fun MetrolistApp(
                                      .fillMaxSize()
                                      .drawWithContent {
                                          val bottomInset =
@@ -88,7 +89,7 @@ index 9824225..9a665ca 100644
                                                  navigationBottomInset.toPx()
                                              } else {
                                                  0f
-@@ -1938,47 +1952,49 @@ fun MetrolistApp(
+@@ -1938,47 +1953,49 @@ fun MetrolistApp(
                              morphCollapsedContainer = true,
                              collapsedContent = {
                                  if (shouldRenderMiniPlayer) {
@@ -180,26 +181,28 @@ index 9824225..9a665ca 100644
                              },
                          ) {
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
-index 2256061..6ed589e 100644
+index 2256061..57332c9 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
-@@ -118,6 +118,9 @@ fun MetrolistNavigationScaffold(
+@@ -118,6 +118,10 @@ fun MetrolistNavigationScaffold(
      modifier: Modifier = Modifier,
      floatingNavigation: Boolean = false,
      onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
 +    navigationBarBlurColor: Color? = null,
 +    navigationBarCard: Boolean = false,
 +    navigationBarExpansion: () -> Float = { 0f },
++    navigationBarPaired: Boolean = false,
      selectedItemFocusRequester: FocusRequester = FocusRequester.Default,
      bottomExitFocusRequester: FocusRequester = FocusRequester.Default,
      contentFocusRequester: FocusRequester = FocusRequester.Default,
-@@ -206,6 +209,9 @@ fun MetrolistNavigationScaffold(
+@@ -206,6 +210,10 @@ fun MetrolistNavigationScaffold(
          navigationVisible = navigationVisible,
          floatingNavigation = useFloatingNavigation,
          onFloatingNavigationOccupiedHeightChanged = onFloatingNavigationOccupiedHeightChanged,
 +        navigationBarBlurColor = navigationBarBlurColor,
 +        navigationBarCard = navigationBarCard,
 +        navigationBarExpansion = navigationBarExpansion,
++        navigationBarPaired = navigationBarPaired,
          floatingSeparateKey = Screen.Search.takeIf { it in screens },
          navigationSuiteType = navigationSuiteType,
          navigationSuiteColors =
@@ -318,7 +321,7 @@ index fb62fa7..94d0990 100644
          color = containerColor,
          elevation = 3.dp,
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
-index 3e044c8..04e6488 100644
+index 3e044c8..7717791 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
 @@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
@@ -371,7 +374,7 @@ index 3e044c8..04e6488 100644
  import androidx.compose.ui.platform.LocalDensity
  import androidx.compose.ui.text.style.TextAlign
  import androidx.compose.ui.text.style.TextOverflow
-@@ -300,6 +318,12 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -300,6 +318,14 @@ fun <T> AdaptiveNavigationScaffold(
      navigationVisible: Boolean = true,
      floatingNavigation: Boolean = false,
      floatingSeparateKey: T? = null,
@@ -381,10 +384,12 @@ index 3e044c8..04e6488 100644
 +    navigationBarCard: Boolean = false,
 +    // 0 to 1 as the player expands; a blurred or card bar slides off screen with it.
 +    navigationBarExpansion: () -> Float = { 0f },
++    // True while a mini player sits on the card bar; without one the card is fully rounded.
++    navigationBarPaired: Boolean = false,
      onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
      onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
      navigationSuiteType: NavigationSuiteType = layout.navigationSuiteType,
-@@ -363,8 +387,13 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -363,8 +389,13 @@ fun <T> AdaptiveNavigationScaffold(
                      navigationSuiteType == NavigationSuiteType.WideNavigationRailCollapsed
              )
      val floatingBar = floatingNavigation && navigationSuiteType.isNavigationBar
@@ -400,7 +405,7 @@ index 3e044c8..04e6488 100644
      val density = LocalDensity.current
  
      // Keep the screen under one lookahead parent when navigation preferences or window size change.
-@@ -402,10 +431,49 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -402,10 +433,50 @@ fun <T> AdaptiveNavigationScaffold(
                          .fillMaxWidth()
                          .then(if (desktopRail) Modifier.background(MaterialTheme.colorScheme.surfaceContainer) else Modifier),
                  ) {
@@ -443,6 +448,7 @@ index 3e044c8..04e6488 100644
 +                                blurColor = blurColor,
 +                                card = cardBar,
 +                                expansion = navigationBarExpansion,
++                                paired = navigationBarPaired,
 +                                itemModifier = itemModifier,
 +                                navigationSuiteType = navigationSuiteType,
 +                            )
@@ -451,7 +457,7 @@ index 3e044c8..04e6488 100644
                      if (floatingBar) {
                          // Keep reporting zero height after the exit removes the animated bar.
                          Box(
-@@ -668,6 +736,98 @@ private fun <T> DesktopWideNavigationRail(
+@@ -668,6 +739,100 @@ private fun <T> DesktopWideNavigationRail(
      }
  }
  
@@ -466,12 +472,14 @@ index 3e044c8..04e6488 100644
 +    blurColor: Color?,
 +    card: Boolean,
 +    expansion: () -> Float,
++    paired: Boolean,
 +    itemModifier: @Composable (T) -> Modifier,
 +    navigationSuiteType: NavigationSuiteType,
 +) {
 +    val blurLayer = rememberGraphicsLayer()
 +    val radius = with(LocalDensity.current) { 24.dp.toPx() }
 +    val cardColor = MaterialTheme.colorScheme.surfaceContainer
++    val topRadius by animateDpAsState(if (paired) 8.dp else 32.dp, label = "cardTopRadius")
 +    var barPosition by remember { mutableStateOf(Offset.Zero) }
 +    var occupiedHeight by remember { mutableStateOf(0) }
 +    // The mini player sits this far above the bar, so both edges keep their gap while moving.
@@ -500,7 +508,7 @@ index 3e044c8..04e6488 100644
 +                .graphicsLayer { translationY = slide() }
 +                .then(
 +                    if (card) {
-+                        Modifier.clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 32.dp, bottomEnd = 32.dp))
++                        Modifier.clip(RoundedCornerShape(topStart = topRadius, topEnd = topRadius, bottomStart = 32.dp, bottomEnd = 32.dp))
 +                    } else {
 +                        Modifier
 +                    },
