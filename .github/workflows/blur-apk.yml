@@ -1,0 +1,22 @@
+name: Blur APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - run: git apply --3way metrolist-navbar-blur.patch
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: android-actions/setup-android@v4
+      - run: ./gradlew :androidApp:assembleRelease -x :androidApp:lintVitalRelease --no-daemon "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: metrolist-blur
+          path: androidApp/build/outputs/apk/**/*.apk
