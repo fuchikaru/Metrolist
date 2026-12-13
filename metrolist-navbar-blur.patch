@@ -1,0 +1,337 @@
+diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
+index 9824225..ccd228d 100644
+--- a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
++++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
+@@ -844,6 +844,11 @@ fun MetrolistApp(
+         val useFloatingNavBar =
+             Settings.shared.floatingNavBar && !useDesktopUi && !usesDirectionalNavigation &&
+                 navigationSuiteType.isNavigationBar
++        // RenderEffect blur needs Android 12; older versions keep the solid bar.
++        val useBlurNavBar =
++            Settings.shared.blurNavBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !useFloatingNavBar &&
++                !useDesktopUi && !usesDirectionalNavigation && navigationSuiteType.isNavigationBar
++        val navBarOverlaysContent = useFloatingNavBar || useBlurNavBar
+         val isImeVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+         val shouldHideMiniPlayerForIme = adaptiveLayout.heightBreakpoint == AdaptiveHeightBreakpoint.COMPACT && isImeVisible
+         val shouldShowMiniPlayer = hasMedia
+@@ -883,8 +888,8 @@ fun MetrolistApp(
+         // Reserve navigation space while system bars return from immersive playback.
+         val navigationBarBottomPadding = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+         val density = LocalDensity.current
+-        var navigationBarContentInset by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
+-        var floatingNavBarHeight by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
++        var navigationBarContentInset by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
++        var floatingNavBarHeight by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
+         val safeBottomPadding =
+             maxOf(
+                 navigationBarBottomPadding,
+@@ -910,10 +915,10 @@ fun MetrolistApp(
+         val navigationBottomInset =
+             when {
+                 !hasBottomNavigation -> 0.dp
+-                useFloatingNavBar -> floatingNavBarHeight
++                navBarOverlaysContent -> floatingNavBarHeight
+                 else -> navigationBarContentInset
+             }
+-        val navigationConsumesSpace = hasBottomNavigation && !useFloatingNavBar
++        val navigationConsumesSpace = hasBottomNavigation && !navBarOverlaysContent
+         val miniPlayerHeight =
+             if (useDesktopMiniPlayer) {
+                 DesktopMiniPlayerHeight
+@@ -945,7 +950,7 @@ fun MetrolistApp(
+             } else {
+                 navigationBarBottomPadding
+             }
+-        val floatingContentInset = if (useFloatingNavBar && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
++        val floatingContentInset = if (navBarOverlaysContent && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
+         val visibleMiniPlayerContentInset =
+             (if (shouldRenderMiniPlayer) miniPlayerHeight + miniPlayerBottomSpacing else 0.dp) + floatingContentInset
+         val miniPlayerContentInset = {
+@@ -1455,6 +1460,9 @@ fun MetrolistApp(
+                                 containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
+                                 onSearchLongClick = { navigator.navigate(Screen.Recognition) },
+                                 floatingNavigation = useFloatingNavBar,
++                                navigationBarBlurColor =
++                                    (if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface)
++                                        .takeIf { useBlurNavBar },
+                                 onFloatingNavigationOccupiedHeightChanged = {
+                                     floatingNavBarHeight = it
+                                 },
+@@ -1501,7 +1509,7 @@ fun MetrolistApp(
+                                     Modifier
+                                         .fillMaxSize()
+                                         .onSizeChanged { size ->
+-                                            if (hasBottomNavigation && !useFloatingNavBar) {
++                                            if (hasBottomNavigation && !navBarOverlaysContent) {
+                                                 navigationBarContentInset =
+                                                     calculateNavigationContentInset(maxHeight, with(density) { size.height.toDp() })
+                                             }
+@@ -1885,7 +1893,7 @@ fun MetrolistApp(
+                                     .fillMaxSize()
+                                     .drawWithContent {
+                                         val bottomInset =
+-                                            if (navigationConsumesSpace && playerBottomSheetState.progress <= 0f) {
++                                            if ((navigationConsumesSpace || useBlurNavBar) && playerBottomSheetState.progress <= 0f) {
+                                                 navigationBottomInset.toPx()
+                                             } else {
+                                                 0f
+diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
+index 2256061..0216b79 100644
+--- a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
++++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
+@@ -118,6 +118,7 @@ fun MetrolistNavigationScaffold(
+     modifier: Modifier = Modifier,
+     floatingNavigation: Boolean = false,
+     onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
++    navigationBarBlurColor: Color? = null,
+     selectedItemFocusRequester: FocusRequester = FocusRequester.Default,
+     bottomExitFocusRequester: FocusRequester = FocusRequester.Default,
+     contentFocusRequester: FocusRequester = FocusRequester.Default,
+@@ -206,6 +207,7 @@ fun MetrolistNavigationScaffold(
+         navigationVisible = navigationVisible,
+         floatingNavigation = useFloatingNavigation,
+         onFloatingNavigationOccupiedHeightChanged = onFloatingNavigationOccupiedHeightChanged,
++        navigationBarBlurColor = navigationBarBlurColor,
+         floatingSeparateKey = Screen.Search.takeIf { it in screens },
+         navigationSuiteType = navigationSuiteType,
+         navigationSuiteColors =
+diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
+index 0985d5f..58a98b4 100644
+--- a/shared/src/commonMain/composeResources/values/strings.xml
++++ b/shared/src/commonMain/composeResources/values/strings.xml
+@@ -1160,6 +1160,8 @@
+     <string name="appearance_slim_bottom_nav">Slim bottom navigation bar</string>
+     <!-- Translators: Supporting text beneath the slim bottom nav option in the Appearance settings. -->
+     <string name="appearance_slim_bottom_nav_description">Remove labels from the navigation bar</string>
++    <string name="appearance_blur_bottom_nav">Blur navigation bar</string>
++    <string name="appearance_blur_bottom_nav_description">Blur the content behind the navigation bar. Requires Android 12 or later</string>
+     <!-- Translators: Option label for the floating bottom navigation bar in the Appearance settings. -->
+     <string name="appearance_floating_bottom_nav">Floating navigation bar</string>
+     <!-- Translators: Supporting text beneath the floating bottom nav option in the Appearance settings. -->
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
+index 0da2298..ff3b649 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
+@@ -61,6 +61,7 @@ val MultilineSongTitlesKey = "multilineSongTitles"
+ val ForceBottomNavBarKey = "forceBottomNavBar"
+ val SlimNavBarKey = "slimNavBar"
+ val FloatingNavBarKey = "floatingNavBar"
++val BlurNavBarKey = "blurNavBar"
+ val FloatingTopBarKey = "floatingTopBar"
+ val VideoViewerVisibleKey = "videoViewerVisible"
+ val PlayVideosInMiniPlayerKey = "playVideosInMiniPlayer"
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+index 5b20edb..19658ad 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+@@ -54,6 +54,7 @@ import com.metrolist.shared.constants.BlockAiSlopArtistsKey
+ import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
+ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
+ import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
++import com.metrolist.shared.constants.BlurNavBarKey
+ import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
+ import com.metrolist.shared.constants.CachedCollectionSortKey
+ import com.metrolist.shared.constants.CachedSongsCustomOrderKey
+@@ -486,6 +487,7 @@ class Settings(
+     var forceBottomNavBar by preference(ForceBottomNavBarKey, false)
+     var slimNavBar by preference(SlimNavBarKey, false)
+     var floatingNavBar by preference(FloatingNavBarKey, false)
++    var blurNavBar by preference(BlurNavBarKey, false)
+     var floatingTopBar by preference(FloatingTopBarKey, false)
+     var floatingSearch by preference(false)
+     var voiceSearchEnabled by preference(VoiceSearchEnabledKey, true)
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
+index 3e044c8..99b7f14 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
+@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
+ import androidx.compose.animation.scaleIn
+ import androidx.compose.animation.scaleOut
+ import androidx.compose.animation.shrinkVertically
++import androidx.compose.animation.slideInVertically
++import androidx.compose.animation.slideOutVertically
+ import androidx.compose.animation.togetherWith
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.hoverable
+@@ -48,6 +50,8 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.IconButtonDefaults
+ import androidx.compose.material3.LocalContentColor
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.NavigationBar
++import androidx.compose.material3.NavigationBarItem
+ import androidx.compose.material3.NavigationDrawerItem
+ import androidx.compose.material3.NavigationItemIconPosition
+ import androidx.compose.material3.ShortNavigationBar
+@@ -81,7 +85,15 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clipToBounds
++import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.draw.drawWithContent
++import androidx.compose.ui.graphics.BlurEffect
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.TileMode
++import androidx.compose.ui.graphics.drawscope.translate
++import androidx.compose.ui.graphics.layer.GraphicsLayer
++import androidx.compose.ui.graphics.layer.drawLayer
++import androidx.compose.ui.graphics.rememberGraphicsLayer
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.layout.onSizeChanged
+ import androidx.compose.ui.platform.LocalDensity
+@@ -300,6 +312,8 @@ fun <T> AdaptiveNavigationScaffold(
+     navigationVisible: Boolean = true,
+     floatingNavigation: Boolean = false,
+     floatingSeparateKey: T? = null,
++    // A non-null color draws the bottom bar over the content, blurred and tinted with that color.
++    navigationBarBlurColor: Color? = null,
+     onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
+     onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
+     navigationSuiteType: NavigationSuiteType = layout.navigationSuiteType,
+@@ -363,8 +377,11 @@ fun <T> AdaptiveNavigationScaffold(
+                     navigationSuiteType == NavigationSuiteType.WideNavigationRailCollapsed
+             )
+     val floatingBar = floatingNavigation && navigationSuiteType.isNavigationBar
+-    val slimBar = !floatingBar && navigationSuiteType.isShortNavigationBar
+-    val customNavigation = desktopRail || floatingBar || slimBar
++    val blurColor = navigationBarBlurColor?.takeIf { !floatingBar && navigationSuiteType.isNavigationBar }
++    val blurBar = blurColor != null
++    val slimBar = !floatingBar && !blurBar && navigationSuiteType.isShortNavigationBar
++    val customNavigation = desktopRail || floatingBar || slimBar || blurBar
++    val contentLayer = rememberGraphicsLayer()
+     val density = LocalDensity.current
+ 
+     // Keep the screen under one lookahead parent when navigation preferences or window size change.
+@@ -402,10 +419,46 @@ fun <T> AdaptiveNavigationScaffold(
+                         .fillMaxWidth()
+                         .then(if (desktopRail) Modifier.background(MaterialTheme.colorScheme.surfaceContainer) else Modifier),
+                 ) {
+-                    Box(Modifier.fillMaxSize().then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)) {
++                    Box(
++                        Modifier
++                            .fillMaxSize()
++                            .then(if (floatingBar || slimBar || blurBar) Modifier.clipToBounds() else Modifier)
++                            .then(
++                                if (blurColor != null) {
++                                    Modifier.drawWithContent {
++                                        contentLayer.record {
++                                            drawRect(blurColor)
++                                            this@drawWithContent.drawContent()
++                                        }
++                                        drawLayer(contentLayer)
++                                    }
++                                } else {
++                                    Modifier
++                                },
++                            ),
++                    ) {
+                         // Custom navigation layouts use the same content color as a Material surface.
+                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
+                     }
++                    if (blurColor != null) {
++                        Box(
++                            modifier =
++                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { size ->
++                                    onFloatingNavigationOccupiedHeightChanged(with(density) { size.height.toDp() })
++                                },
++                        ) {
++                            BlurredNavigationBar(
++                                items = visibleItems,
++                                selectedKey = selectedKey,
++                                onSelect = onSelect,
++                                navigationVisible = navigationVisible,
++                                contentLayer = contentLayer,
++                                tint = blurColor,
++                                itemModifier = itemModifier,
++                                navigationSuiteType = navigationSuiteType,
++                            )
++                        }
++                    }
+                     if (floatingBar) {
+                         // Keep reporting zero height after the exit removes the animated bar.
+                         Box(
+@@ -668,6 +721,65 @@ private fun <T> DesktopWideNavigationRail(
+     }
+ }
+ 
++@Composable
++private fun <T> BlurredNavigationBar(
++    items: List<AdaptiveNavigationItem<T>>,
++    selectedKey: T?,
++    onSelect: (T) -> Unit,
++    navigationVisible: Boolean,
++    contentLayer: GraphicsLayer,
++    tint: Color,
++    itemModifier: @Composable (T) -> Modifier,
++    navigationSuiteType: NavigationSuiteType,
++) {
++    val blurLayer = rememberGraphicsLayer()
++    val radius = with(LocalDensity.current) { 24.dp.toPx() }
++    AnimatedVisibility(
++        visible = navigationVisible,
++        enter = slideInVertically { it } + expandVertically(expandFrom = Alignment.Top),
++        exit = slideOutVertically { it } + shrinkVertically(shrinkTowards = Alignment.Top),
++    ) {
++        Box(
++            Modifier.fillMaxWidth().drawBehind {
++                blurLayer.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
++                blurLayer.clip = true
++                // The bar is bottom aligned with the content, so shift up to the slice behind it.
++                blurLayer.record {
++                    translate(top = this@drawBehind.size.height - contentLayer.size.height) {
++                        drawLayer(contentLayer)
++                    }
++                }
++                drawLayer(blurLayer)
++                drawRect(tint.copy(alpha = 0.7f))
++            },
++        ) {
++            if (navigationSuiteType.isShortNavigationBar) {
++                SlimNavigationBarContent(
++                    items = items,
++                    selectedKey = selectedKey,
++                    onSelect = onSelect,
++                    containerColor = Color.Transparent,
++                    itemModifier = itemModifier,
++                    isCompact = navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact,
++                )
++            } else {
++                NavigationBar(containerColor = Color.Transparent) {
++                    items.forEach { item ->
++                        val selected = item.key == selectedKey
++                        NavigationBarItem(
++                            selected = selected,
++                            onClick = { onSelect(item.key) },
++                            icon = { Icon(if (selected) item.selectedIcon else item.icon, contentDescription = null) },
++                            label = { Text(item.label) },
++                            modifier = itemModifier(item.key),
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
+ @Composable
+ private fun <T> ColumnScope.SlimNavigationBar(
+     items: List<AdaptiveNavigationItem<T>>,
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
+index 0d1fa29..19f6ebc 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
+@@ -482,6 +482,15 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
+                     checked = settings.slimNavBar,
+                     enabled = !settings.floatingNavBar,
+                 ) { settings.slimNavBar = it }
++                if (host.platform == SettingsPlatform.ANDROID) {
++                    switch(
++                        id = "blurNavigation",
++                        title = stringResource(Res.string.appearance_blur_bottom_nav),
++                        description = stringResource(Res.string.appearance_blur_bottom_nav_description),
++                        checked = settings.blurNavBar,
++                        enabled = !settings.floatingNavBar,
++                    ) { settings.blurNavBar = it }
++                }
+                 switch(
+                     id = "floatingNavigation",
+                     title = stringResource(Res.string.appearance_floating_bottom_nav),
