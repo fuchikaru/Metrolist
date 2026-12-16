@@ -140,6 +140,7 @@ import com.metrolist.shared.playback.TokenlessStreamRenewal
 import com.metrolist.shared.playback.asManuallyAddedQueueItem
 import com.metrolist.shared.playback.enqueueOrStartQueue
 import com.metrolist.shared.playback.findPlaybackHttpStatusCode
+import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.playback.isMediaTransportFailure
 import com.metrolist.shared.playback.observePlaybackCheckpoints
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
@@ -152,6 +153,7 @@ import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.getAutomotivePinnedPlaylists
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -319,6 +321,7 @@ class MusicService :
                 writeStoredValue = { Settings.shared.persistentPlaybackState = it },
             )
         private var finalPlaybackPersistence: Job? = null
+        private val sessionIds = AtomicLong()
         private const val TAG = "MusicService"
         private const val MUSIC_VIDEO_TAG = "MusicVideo"
         const val ACTION_OPEN_PLAYER = "action_open_player"
@@ -624,26 +627,20 @@ class MusicService :
         fun getService(): MusicService = this@MusicService
     }
 
-    override fun onBind(intent: Intent?): IBinder? =
-        if (!::player.isInitialized) {
-            null
-        } else if (intent?.getBooleanExtra("internal_bind", false) == true) {
-            binder
-        } else {
-            super.onBind(intent)
-        }
+    override fun onBind(intent: Intent?): IBinder? {
+        initializePlaybackIfNeeded()
+        if (!::player.isInitialized) return null
+        return if (intent?.getBooleanExtra("internal_bind", false) == true) binder else super.onBind(intent)
+    }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
-    override fun onCreate() {
-        super.onCreate()
-        if (!(application as App).infrastructureReady) {
-            stopSelf()
-            return
-        }
+    // Android delivers the foreground intent only after onCreate returns.
+    private fun initializePlaybackIfNeeded(notificationChannelReady: Boolean = false) {
+        if (::player.isInitialized || !(application as App).infrastructureReady) return
         isRunning = true
 
-        setupNotificationChannel()
+        if (!notificationChannelReady) setupNotificationChannel()
         // An idle session with a restored queue but no current song renders as a blank "is running" card.
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
         setListener(
@@ -757,6 +754,9 @@ class MusicService :
                 onRemoteSeek = ::seekCastTo,
                 onRemoteVolumeChange = ::setCastVolume,
                 onQueueChanged = ::synchronizeMediaSessionQueue,
+                onLocalQueueEdit = { previousEntries, positionMs ->
+                    AndroidDeviceConnect.manager.remote.localQueueEdited(previousEntries, player.queueSnapshot(), positionMs)
+                },
                 onQueueCleared = ::clearPersistedPlaybackState,
                 onExplicitPlay = {
                     Settings.shared.pendingContinuePlayback = false
@@ -776,6 +776,7 @@ class MusicService :
                 },
                 extendPlaylistBeforeSkip = ::extendPlaylistBeforeSkip,
                 mediaItemResolver = automotiveLibrary::resolveCachedSong,
+                queueTitle = queueCoordinator.queueTitle,
                 automotivePlaybackRequestGate = automotivePlaybackRequestGate,
                 deviceConnectInterceptor = AndroidDeviceConnect::intercept,
                 isDeviceConnectFollowing = { AndroidDeviceConnect.manager.remote.isFollowing },
@@ -807,6 +808,10 @@ class MusicService :
                 player =
                     MusicSleepTimerPlayer(
                         player,
+                        queueState =
+                            combine(player.queueState, queueCoordinator.playlistPageState) { queue, page ->
+                                queue.copy(hasQueueContinuation = page?.hasMore == true)
+                            },
                         pausePlayback = { media3Player?.pause() },
                         hasRemotePlaybackRoute = { castManager.state.value.isConnected || AndroidDeviceConnect.manager.remote.isFollowing },
                         isFadeOutEnabled = { sleepTimerController.state.value.fadeOut },
@@ -1535,6 +1540,8 @@ class MusicService :
         mediaSession =
             MediaLibrarySession
                 .Builder(this, media3Player!!, AutomotiveSessionCallback())
+                // Media3 reserves IDs process-wide until the previous session releases them.
+                .setId("$TAG-${sessionIds.incrementAndGet()}")
                 .setBitmapLoader(
                     // Media3 only caches its default loader; without this every play/pause notification update decodes the artwork again.
                     CacheBitmapLoader(
@@ -1948,7 +1955,7 @@ class MusicService :
             val removed = audioCacheManager.removeCorruptCache(videoId)
             PlaybackEventLog.warn(
                 PlaybackEventKind.RECOVERY,
-                "Android cached audio could not be parsed.",
+                "Android cached audio was corrupt or incomplete.",
                 videoId = videoId,
                 details = mapOf("cacheRemoved" to removed.toString()),
                 error = failure.cause,
@@ -2779,12 +2786,22 @@ class MusicService :
             song.isLocal || song.id.startsWith("local_") || song.id in available
         }
         // Previous keeps moving backwards; without an earlier playable track it returns forwards as before.
-        val next =
-            nextOfflineQueueIndex(songs, currentIndex, repeatAll, backward = request.backward, isPlayable = isPlayable)
-                ?: if (request.backward) nextOfflineQueueIndex(songs, currentIndex, repeatAll, isPlayable = isPlayable) else null
+        val backwardIndex =
+            if (request.backward) {
+                nextOfflineQueueIndex(songs, currentIndex, repeatAll, backward = true, isPlayable = isPlayable)
+            } else {
+                null
+            }
+        val forwardIndex =
+            if (backwardIndex == null) {
+                nextOfflineQueueIndex(songs, currentIndex, repeatAll, backward = false, isPlayable = isPlayable)
+            } else {
+                null
+            }
+        val next = backwardIndex ?: forwardIndex
         if (!isCurrentQueueRequest(sessionId, request)) return
         if (next != null && !AndroidListenTogetherManager.isGuestPlaybackLocked && !AndroidDeviceConnect.manager.remote.isActive) {
-            player.skipToQueueItem(next, resumePlayback = player.wantsPlayback)
+            player.skipToQueueItem(next, resumePlayback = player.wantsPlayback, backward = backwardIndex != null)
         } else {
             player.pause()
         }
@@ -2976,6 +2993,7 @@ class MusicService :
                 return START_NOT_STICKY
             }
         }
+        initializePlaybackIfNeeded(notificationChannelReady = foregroundStart)
         if (!::player.isInitialized) {
             if (foregroundStart) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -3651,8 +3669,9 @@ class MusicService :
         }
 
     internal fun playFromSearch(request: VoiceSearchRequest) {
+        val generation = PlaybackSelections.reserve()
         serviceScope.launch {
-            val generation = automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked)
+            automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, generation)
             val result =
                 try {
                     resolveVoicePlayback(request, generation)
@@ -3771,21 +3790,20 @@ class MusicService :
     override fun onDestroy() {
         isDestroying = true
         isRunning = false
-        if (::audioManager.isInitialized) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         if (!::player.isInitialized) {
             podcastWriterScope.cancel()
             serviceScope.cancel()
             super.onDestroy()
             return
         }
-        playbackBenchmark.cancel()
-        // A failure while saving state must not leak the session, or the next service fails with a duplicate session ID.
         try {
+            if (::audioManager.isInitialized) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+            playbackBenchmark.cancel()
             releasePlaybackState()
         } finally {
-            updateCastWakeLocks(false)
             compatSessionToken.value = null
             mediaSession?.release()
+            updateCastWakeLocks(false)
             MediaArtworkProvider.currentArtwork = null
             player.release()
             super.onDestroy()
@@ -3843,10 +3861,16 @@ class MusicService :
             controllerInfo: MediaSession.ControllerInfo,
             intent: Intent,
         ): Boolean {
-            // Media3 stops the player on dismissal, which closes it and resets the position; ending the service keeps both for restore.
-            if (intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false) && dismissalMayEndService()) {
+            val dismissed = intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false)
+            // Ending the service on dismissal keeps the current song and position for restore.
+            if (dismissed && dismissalMayEndService()) {
                 // The save is async; reopening the app or pressing play meanwhile must keep the service.
                 serviceScope.launch { stopPlaybackService(::dismissalMayEndService) }
+                return true
+            }
+            if (dismissed) {
+                // Media3 would follow with stop(), which only pauses; consume it so a cast receiver gets a single stop.
+                (media3Player as? MediaSessionPlayer)?.clearCurrentSong()
                 return true
             }
             return super.onMediaButtonEvent(session, controllerInfo, intent)
@@ -4203,7 +4227,10 @@ class MusicService :
                     if (query != null) {
                         val queue = resolveVoiceSongs(voiceSearchRequest(query, item.requestMetadata.extras))
                         queue.playlistPage?.let { page ->
-                            GlobalYouTubeRepository.instance.completePlaylistPage(page, applyContentFilters = false).songs
+                            GlobalYouTubeRepository.instance
+                                .completePlaylistPage(page, applyContentFilters = false)
+                                .songs
+                                .fromPlaylist(queue.songs.firstOrNull()?.queuePlaylistId)
                         } ?: queue.songs
                     } else {
                         automotiveLibrary.resolveAddition(item)
@@ -4222,10 +4249,10 @@ class MusicService :
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-            serviceScope.future {
-                val generation =
-                    if (isForPlayback) automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked) else null
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val generation = if (isForPlayback) PlaybackSelections.reserve() else null
+            return serviceScope.future {
+                if (generation != null) automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, generation)
                 (application as App).startup.await()
                 if (generation != null) return@future resolveVoicePlayback(VoiceSearchRequest(""), generation)
 
@@ -4238,6 +4265,7 @@ class MusicService :
                     player.currentPosition.value,
                 )
             }
+        }
 
         override fun onSetMediaItems(
             session: MediaSession,
@@ -4245,18 +4273,16 @@ class MusicService :
             mediaItems: MutableList<MediaItem>,
             startIndex: Int,
             startPositionMs: Long,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-            serviceScope.future {
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            // Reserve arrival order now. Untrusted controllers must pass queue validation before taking over.
+            val requestGeneration = PlaybackSelections.reserve()
+            return serviceScope.future {
                 val canBrowse = canBrowseLibrary(session, controller)
                 val isAssistant = isAssistantController(controller)
                 val canReplaceQueue = canBrowse || isAssistant
-                val requestGeneration =
-                    if (canReplaceQueue) {
-                        automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked)
-                    } else {
-                        // Preserve arrival order without superseding playback before the queue entry is verified.
-                        automotivePlaybackRequestGate.reserveGeneration()
-                    }
+                if (canReplaceQueue) {
+                    automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, requestGeneration)
+                }
                 (application as App).startup.await()
                 // Legacy controllers can connect before the saved queue is available for item lookup.
                 awaitPlaybackRestore()
@@ -4361,13 +4387,16 @@ class MusicService :
                         } else {
                             startPositionMs
                         },
-                    queueTitle = pinnedQueue?.title,
+                    queueTitle =
+                        pinnedQueue?.title
+                            ?: requestedItem?.takeIf { songQueue != null }?.let { automotiveLibrary.queueTitle(it) },
                     shuffleModeEnabled = pinnedQueue?.shuffle ?: songQueue?.shuffle?.takeIf { it },
                     playlistPage = pinnedQueue?.playlistPage ?: songQueue?.playlistPage,
                     songPlaybackMode = songQueue?.songPlaybackMode,
                     canApply = playable != null && !AndroidListenTogetherManager.isGuestPlaybackLocked,
                 )
             }
+        }
     }
 
     private fun syncDiscordState() {
@@ -4396,7 +4425,7 @@ class MusicService :
                 playing = isPlaying,
             )
 
-        val artistName = song.artists.joinToString { it.displayName }.ifEmpty { getString(R.string.unknown_artist) }
+        val artistName = song.artists.displayNames().ifEmpty { getString(R.string.unknown_artist) }
         val songTitle = song.title
 
         val settings = Settings.shared

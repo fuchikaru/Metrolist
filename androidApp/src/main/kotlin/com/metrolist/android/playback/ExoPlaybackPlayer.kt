@@ -48,6 +48,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
 import com.metrolist.android.BuildConfig
 import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
@@ -90,6 +92,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongMetadataState
+import com.metrolist.shared.ui.sound.MetroEasterEggState
 import com.metrolist.shared.utils.normalizePlaybackTempo
 import com.metrolist.shared.youtube.benchmark.PlaybackBenchmarkPlayer
 import com.metrolist.shared.youtube.logging.MetrolistInnerTubeLogger
@@ -777,6 +780,7 @@ class ExoPlaybackPlayer(
     private val _currentSong = MutableStateFlow<SongItem?>(null)
     private val _isPlaying = MutableStateFlow(false)
     private val _wantsPlayback = MutableStateFlow(false)
+    private val _playbackSuppressionReason = MutableStateFlow(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
     private val _volume = MutableStateFlow(1f)
     private val displayVolumeState = MutableStateFlow(_volume.value)
     private val _playbackSpeed = MutableStateFlow(1f)
@@ -801,6 +805,7 @@ class ExoPlaybackPlayer(
     }
 
     override val wantsPlaybackState: StateFlow<Boolean> = _wantsPlayback.asStateFlow()
+    override val playbackSuppressionReason: StateFlow<Int> = _playbackSuppressionReason.asStateFlow()
     override val volume: StateFlow<Float> = displayVolumeState.asStateFlow()
     override val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
     override val playbackPitch: StateFlow<Float> = _playbackPitch.asStateFlow()
@@ -889,6 +894,7 @@ class ExoPlaybackPlayer(
             ) {
                 if (source !== exo || player !== source || controllerClock != null) return
                 _wantsPlayback.value = player.playWhenReady
+                _playbackSuppressionReason.value = player.playbackSuppressionReason
                 updateProgressState(reportSample = false)
             }
 
@@ -1231,6 +1237,7 @@ class ExoPlaybackPlayer(
             displayVolumeState.value = _volume.value
             _isPlaying.value = false
             _wantsPlayback.value = false
+            _playbackSuppressionReason.value = Player.PLAYBACK_SUPPRESSION_REASON_NONE
             _playbackState.value = Player.STATE_IDLE
             return
         }
@@ -1249,6 +1256,7 @@ class ExoPlaybackPlayer(
         setPlaybackSpeed(playback.speed)
         playback.pitch?.let(::setPlaybackPitch)
         _wantsPlayback.value = playback.playing
+        _playbackSuppressionReason.value = Player.PLAYBACK_SUPPRESSION_REASON_NONE
         _isPlaying.value = playback.playing && playback.ready
         _playbackState.value =
             when {
@@ -1625,13 +1633,27 @@ class ExoPlaybackPlayer(
     override var startPreloadedNextAtEof: ((Long) -> Unit)? = null
 
     override fun skipToNext(resumePlayback: Boolean) {
-        if (resumePlayback && nextStarted && skipDuringCrossfade?.invoke() == true) return
+        skipToNext(resumePlayback = resumePlayback, backward = false)
+    }
+
+    private fun skipToNext(
+        resumePlayback: Boolean,
+        backward: Boolean,
+    ) {
+        val destination = if (backward) queue.state.value.let { it.entries.getOrNull(it.currentIndex + 1)?.key } else null
+        if (resumePlayback && nextStarted && skipDuringCrossfade?.invoke() == true) {
+            MetroEasterEggState.markSkip(destination)
+            return
+        }
         advanceWithPreloadedNext(
             ready =
                 resumePlayback && wantsPlayback && !nextStarted &&
                     (nextPlaylistIndex != C.INDEX_UNSET || nextPlayer?.playbackState == Player.STATE_READY),
-            consume = { consumePreloadedNext?.invoke() == true },
-            advance = { request(queue.next(), resumePlayback = resumePlayback) },
+            consume = {
+                MetroEasterEggState.markSkip(destination)
+                consumePreloadedNext?.invoke() == true
+            },
+            advance = { request(queue.next(), resumePlayback = resumePlayback, backward = backward) },
         )
     }
 
@@ -1665,7 +1687,7 @@ class ExoPlaybackPlayer(
         backward: Boolean,
     ) {
         if (resumePlayback && wantsPlayback && positionMs == 0L && index == queue.currentIndex.value + 1) {
-            skipToNext()
+            skipToNext(resumePlayback = resumePlayback, backward = backward)
         } else {
             request(queue.skipTo(index), positionMs, resumePlayback, backward)
         }
@@ -1826,6 +1848,7 @@ class ExoPlaybackPlayer(
         if (current.id != song.id) return
         val base =
             song.copy(
+                queuePlaylistId = current.queuePlaylistId,
                 originalQueueItemId = current.originalQueueItemId ?: song.originalQueueItemId,
                 playlistOccurrenceId = current.playlistOccurrenceId ?: song.playlistOccurrenceId,
             )
@@ -2708,6 +2731,7 @@ class ExoPlaybackPlayer(
             )
         }
         _isPlaying.value = candidate.isPlaying
+        _playbackSuppressionReason.value = candidate.playbackSuppressionReason
         queue.next()
         preloadedQueueOccurrence =
             if (effectiveSong.id != queueSong.id || effectiveSong.isLive != queueSong.isLive) {
@@ -3475,6 +3499,7 @@ class ExoPlaybackPlayer(
                 // Cold counterpart readiness can suspend; never restore the intent captured before it.
                 if (!prepareInBackground) candidate.playWhenReady = targetPlaying()
                 _wantsPlayback.value = candidate.playWhenReady
+                _playbackSuppressionReason.value = candidate.playbackSuppressionReason
                 sabrPlaybackCache.start(
                     committedSong.id,
                     preparedResource,
@@ -3600,6 +3625,7 @@ class ExoPlaybackPlayer(
     ) {
         song ?: return
         finishFadingOut()
+        MetroEasterEggState.markSkip(if (backward) currentQueueEntryKey() else null)
         cancelNextInternal()
         val startPositionMs = positionMs.coerceAtLeast(0L)
         requestCounter++
@@ -3797,12 +3823,7 @@ class ExoPlaybackPlayer(
         error: Throwable,
         activeOutputFailure: Boolean = true,
     ) {
-        if (offloadRequested() && (error as? PlaybackException)?.errorCode in
-            setOf(
-                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-            )
-        ) {
+        if (offloadRequested() && isOffloadOutputFailure(error, silenceSupport[exo]?.lastOutputOffloaded == true)) {
             markOffloadFailed(activeOutputFailure)
             updateOffloadPreferences(exo)
             nextPlayer?.let { updateOffloadPreferences(it) }
@@ -4303,6 +4324,7 @@ private fun buildAudioMediaSource(
         resource.mimeType,
         keepBufferDuringNetworkRecovery = true,
         tag = resource,
+        extractorsFactory = resource.audioExtractorsFactory(),
     )
 }
 
@@ -4409,6 +4431,7 @@ internal fun buildStreamingMediaSource(
     mimeType: String?,
     keepBufferDuringNetworkRecovery: Boolean = false,
     tag: Any? = null,
+    extractorsFactory: ExtractorsFactory = DefaultExtractorsFactory(),
 ): MediaSource {
     val item =
         MediaItem
@@ -4422,7 +4445,7 @@ internal fun buildStreamingMediaSource(
         if (type == C.CONTENT_TYPE_OTHER) {
             // The default 1 MiB check interval can parse a minute of audio before applying backpressure.
             ProgressiveMediaSource
-                .Factory(dataSourceFactory)
+                .Factory(dataSourceFactory, extractorsFactory)
                 .setContinueLoadingCheckIntervalBytes(65_536)
                 .setLoadErrorHandlingPolicy(PlaybackLoadErrorHandlingPolicy(keepBufferDuringNetworkRecovery))
         } else {
@@ -4767,6 +4790,19 @@ private fun Throwable.stuckPlayerCause(): StuckPlayerException? =
     generateSequence(this) { it.cause?.takeUnless { cause -> cause === it } }
         .filterIsInstance<StuckPlayerException>()
         .firstOrNull()
+
+private fun isOffloadOutputFailure(
+    error: Throwable,
+    outputOffloaded: Boolean,
+): Boolean =
+    when ((error as? PlaybackException)?.errorCode) {
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        -> true
+
+        // An offloaded track that never advances trips Media3's stuck detector before the progress watchdog.
+        else -> outputOffloaded && error.stuckPlayerCause()?.stuckType == StuckPlayerException.STUCK_PLAYING_NO_PROGRESS
+    }
 
 internal fun shouldCompleteStuckPlayback(
     error: Throwable,

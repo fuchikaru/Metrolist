@@ -7,6 +7,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.SleepTimerState
@@ -25,6 +26,8 @@ data class PlaybackUiState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val queue: List<SongItem> = emptyList(),
+    val queueEntries: List<MusicQueueEntry>? = null,
+    val backwardDestination: Long? = null,
     val currentQueueIndex: Int = -1,
     val isShuffled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
@@ -194,6 +197,12 @@ interface PlaybackController {
         play(song, state.value.queue + song)
     }
 
+    /**
+     * Captures the current track and returns an action that stops playback and clears the queue if that track is still current.
+     * The action returns false when it did nothing because playback moved on.
+     */
+    fun prepareDismissal(): (() -> Boolean)? = null
+
     fun removeQueueItem(index: Int) = Unit
 
     fun removeQueueItems(indices: Set<Int>): QueueRemoval? = null
@@ -225,6 +234,8 @@ interface PlaybackController {
     ) = Unit
 
     fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) = Unit
+
+    fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) = Unit
 
     fun cancelSleepTimer() = Unit
 
