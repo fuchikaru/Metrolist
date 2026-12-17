@@ -15,7 +15,7 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: android-actions/setup-android@v4
-      - run: ./gradlew :androidApp:assembleRelease -x :androidApp:lintVitalRelease --no-daemon "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g"
+      - run: ./gradlew :androidApp:assembleStandardRelease -x :androidApp:lintVitalStandardRelease --no-daemon --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g"
       - uses: actions/upload-artifact@v7
         with:
           name: metrolist-blur
