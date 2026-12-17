@@ -845,7 +845,7 @@ index 1d8df97..f07c68d 100644
 +                        }
 +                    }
                      if (floatingBar) {
-                         // Report zero height while the bar is hidden.
+                         // Keep reporting zero height after the exit removes the animated bar.
                          Box(
 @@ -668,6 +741,108 @@ private fun <T> DesktopWideNavigationRail(
      }
