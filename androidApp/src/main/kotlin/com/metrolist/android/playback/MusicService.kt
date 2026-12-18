@@ -497,6 +497,7 @@ class MusicService :
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
     private val _shuffleModeEnabled = MutableStateFlow(false)
     val shuffleModeEnabled: StateFlow<Boolean> = _shuffleModeEnabled.asStateFlow()
+    private val carConnected = MutableStateFlow(false)
 
     val isQueueLoading: StateFlow<Boolean> get() = queueCoordinator.isQueueLoading
     val isReconnecting = MutableStateFlow(false)
@@ -752,6 +753,7 @@ class MusicService :
                 onRemotePlaybackChange = ::setCastPlayback,
                 onRemoteStop = ::stopCastPlayback,
                 onRemoteSeek = ::seekCastTo,
+                onLocalSeek = ::updatePendingRestorePosition,
                 onRemoteVolumeChange = ::setCastVolume,
                 onQueueChanged = ::synchronizeMediaSessionQueue,
                 onLocalQueueEdit = { previousEntries, positionMs ->
@@ -782,6 +784,7 @@ class MusicService :
                 isDeviceConnectFollowing = { AndroidDeviceConnect.manager.remote.isFollowing },
                 scope = serviceScope,
                 awaitLikes = { (application as App).startup.await() },
+                carConnected = carConnected,
             )
         scrobbleManager = ScrobbleManager(serviceScope)
         listeningHistory =
@@ -992,6 +995,7 @@ class MusicService :
         serviceScope.launch {
             val disconnectState = AndroidAutoDisconnectState()
             androidAutoConnectionTypes(this@MusicService).collect { type ->
+                carConnected.value = type == CAR_CONNECTION_NATIVE || type == CAR_CONNECTION_PROJECTION
                 if (disconnectState.onConnectionTypeChanged(
                         type,
                         isRemotePlayback = castManager.state.value.isConnected || AndroidDeviceConnect.manager.remote.isFollowing,
@@ -1435,7 +1439,11 @@ class MusicService :
 
     fun toggleCastPlayback() = setCastPlayback(!castManager.state.value.isPlaying)
 
+    private var castPlaybackIntent: Pair<Long, Boolean>? = null
+
     fun setCastPlayback(playing: Boolean) {
+        // A control received while the replacement stream loads supersedes its initial autoplay setting.
+        castPlaybackIntent = player.latestQueuePlaybackRequestId to playing
         serviceScope.launch { if (playing) castManager.play() else castManager.pause() }
     }
 
@@ -2324,12 +2332,16 @@ class MusicService :
         if (!isCurrentRequest()) return false
         if (remoteState != null) {
             val resource = withQueueLoading(isPlaybackLoading = true) { castStream(request.song, remoteState.device?.protocol) }
+
+            fun remoteAutoplay(): Boolean =
+                castPlaybackIntent?.takeIf { it.first == request.requestId }?.second
+                    ?: request.castAutoplay
+                    ?: (remoteState.isPlaying || remoteState.hasEnded)
             var handedOff = false
             val replacementResult =
                 try {
                     if (!isCurrentRequest()) return false
                     if (resource == null) castManager.showError(CastError.UNSUPPORTED_STREAM)
-                    val remoteAutoplay = remoteState.isPlaying || remoteState.hasEnded
                     routeCastQueueReplacement(
                         suppression = castDisconnectSuppression,
                         isCurrentRequest = { isCurrentRequest() },
@@ -2349,7 +2361,7 @@ class MusicService :
                                             player.queueState.value.let { it.entries.getOrNull(it.currentIndex) },
                                         ),
                                     positionMs = targetPosition,
-                                    autoplay = remoteAutoplay,
+                                    autoplay = remoteAutoplay(),
                                     volume = remoteState.volume,
                                     shouldCommit = { isCurrentRequest() },
                                 )
@@ -2363,7 +2375,6 @@ class MusicService :
                 } finally {
                     if (!handedOff) resource?.discardCastTemporaryFile()
                 }
-            val remoteAutoplay = remoteState.isPlaying || remoteState.hasEnded
             when (replacementResult) {
                 CastQueueReplacementResult.REMOTE -> {
                     streamRecoveryVideoId = null
@@ -2381,7 +2392,7 @@ class MusicService :
                 }
 
                 CastQueueReplacementResult.LOCAL -> {
-                    player.setPendingPlaybackIntent(request.requestId, remoteAutoplay)
+                    player.setPendingPlaybackIntent(request.requestId, remoteAutoplay())
                 }
             }
         }
@@ -3084,9 +3095,7 @@ class MusicService :
                 player.isPlaying,
                 player.duration,
                 SongMetadataState.revision,
-                snapshotFlow {
-                    Settings.shared.artistNameAliasesJson
-                },
+                snapshotFlow { Settings.shared.artistNameAliasesJson to Settings.shared.podcastSeekOnSkip },
             ) { songState, _, _, _, _ -> songState }
                 .collectLatest { (song, liked, requested) -> updateWidgetsSnapshot(song, liked, requested) }
         }
@@ -3143,6 +3152,11 @@ class MusicService :
                             _repeatMode.value,
                             AndroidListenTogetherManager.isGuestPlaybackLocked,
                             hasPlaylistContinuation = queueCoordinator.playlistPage?.hasMore == true,
+                            podcastSeekActive =
+                                currentSong.canSeekPodcast(
+                                    Settings.shared.podcastSeekOnSkip,
+                                    player.currentPlaybackResource.value?.isLive == true,
+                                ),
                         ),
                     canLike = currentSong != null,
                     playbackRequested = playbackRequested,
@@ -3485,6 +3499,7 @@ class MusicService :
         startPositionMs: Long = 0L,
         startPlaying: Boolean = true,
         startVideo: Boolean = false,
+        castAutoplay: Boolean? = null,
     ) {
         playbackBenchmark.cancel()
         queueCoordinator.playQueue(
@@ -3499,6 +3514,7 @@ class MusicService :
             startPositionMs,
             startPlaying,
             startVideo,
+            castAutoplay = castAutoplay,
         )
     }
 
