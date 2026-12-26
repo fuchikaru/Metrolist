@@ -924,22 +924,28 @@ index c0db689..6b09214 100644
 +
  private val FloatingBarHeight = 64.dp
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
-index 4cea2d9..34be431 100644
+index 4cea2d9..7b56dbf 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 @@ -72,2 +72,3 @@ import androidx.compose.runtime.mutableIntStateOf
  import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.key
  import androidx.compose.runtime.remember
-@@ -182,2 +183,3 @@ import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
+@@ -148,2 +149,3 @@ import com.metrolist.shared.model.AgentInfo
+ import com.metrolist.shared.model.LyricsEntry
++import com.metrolist.shared.model.WordTimestamp
+ import com.metrolist.shared.model.RepeatMode
+@@ -182,2 +184,5 @@ import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
  import com.metrolist.shared.ui.components.lyrics.LyricsView
 +import com.metrolist.shared.ui.components.lyrics.backgroundText
++import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
++import com.metrolist.shared.ui.components.lyrics.words.WordLevelLyrics
  import com.metrolist.shared.ui.components.lyrics.contextLyricsText
-@@ -2214,2 +2216,3 @@ internal fun ActiveLyricsLine(
+@@ -2214,2 +2219,3 @@ internal fun ActiveLyricsLine(
      hasBackground: Boolean = false,
 +    agents: Map<String, AgentInfo> = emptyMap(),
      aboveArtwork: Boolean = false,
-@@ -2258,2 +2261,47 @@ internal fun ActiveLyricsLine(
+@@ -2258,2 +2264,55 @@ internal fun ActiveLyricsLine(
  
 +    // Lines that overlap the current one, such as a second singer, are active together.
 +    // Background vocals are shown as a small sub line under the main line.
@@ -961,25 +967,33 @@ index 4cea2d9..34be431 100644
 +                index--
 +            }
 +            val loose = ArrayList<String>()
++            val looseWords = ArrayList<WordTimestamp>()
 +            for (i in (currentLineIndex - 8).coerceAtLeast(0)..(currentLineIndex + 3).coerceAtMost(lyrics.lastIndex)) {
 +                val line = lyrics[i]
 +                if (line.isBackground && line.text.isNotBlank() && position >= line.time && position < endOf(i)) {
 +                    loose.add(line.text.trim().removeSurrounding("(", ")"))
++                    line.words?.let { looseWords.addAll(it) }
 +                }
 +            }
 +            val items =
 +                mains.mapIndexed { i, (line, end) ->
 +                    val own = listOfNotNull(line.backgroundText?.takeIf { it.isNotBlank() }, line.words?.backgroundText())
 +                    val extra = if (i == mains.lastIndex) loose else emptyList()
++                    val timed =
++                        (line.words.orEmpty().filter { it.isBackground } + if (i == mains.lastIndex) looseWords else emptyList())
++                            .filter { !it.isLineTimed && it.endTime > it.startTime }
++                            .map { it.copy(text = it.text.replace("(", "").replace(")", "")) }
++                            .takeIf { it.isNotEmpty() }
 +                    ActiveLyricsItem(
 +                        line,
 +                        end,
 +                        (own + extra).map { it.trim().removeSurrounding("(", ")") }.distinct().joinToString(" ").takeIf { it.isNotBlank() },
++                        timed,
 +                    )
 +                }
 +            // A background-only line still shows when nothing else is sung.
 +            if (items.isEmpty() && currentLine != null) {
-+                listOf(ActiveLyricsItem(currentLine, lineEndTime, null))
++                listOf(ActiveLyricsItem(currentLine, lineEndTime, null, null))
 +            } else {
 +                items
 +            }
@@ -987,7 +1001,7 @@ index 4cea2d9..34be431 100644
 +    }
 +
      val hasVisibleLine = currentLine != null && (!fillHeight || currentLine.text.isNotBlank())
-@@ -2303,5 +2351,15 @@ internal fun ActiveLyricsLine(
+@@ -2303,5 +2362,15 @@ internal fun ActiveLyricsLine(
              val reservedLineHeight = lineHeight * 2
 +            // Each singer keeps the side they have on the full lyrics screen.
 +            val lineAlignments =
@@ -1004,7 +1018,7 @@ index 4cea2d9..34be431 100644
 -                    targetState = currentLine to lineEndTime,
 +                    targetState = activeEntries,
                      transitionSpec = {
-@@ -2317,20 +2375,39 @@ internal fun ActiveLyricsLine(
+@@ -2317,20 +2386,67 @@ internal fun ActiveLyricsLine(
                              .wrapContentHeight(Alignment.CenterVertically),
 -                ) { (line, displayedLineEndTime) ->
 -                    if (line != null) {
@@ -1012,7 +1026,7 @@ index 4cea2d9..34be431 100644
 -                            derivedStateOf(structuralEqualityPolicy()) { lyricsPositionState.value in line.time..displayedLineEndTime }
 +                ) { entries ->
 +                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ActiveLyricsLineSpacing)) {
-+                        entries.forEach { (line, displayedLineEndTime, backgroundLine) ->
++                        entries.forEach { (line, displayedLineEndTime, backgroundLine, backgroundWords) ->
 +                            key(line, displayedLineEndTime) {
 +                                val lineAlign = lineAlignments[lyrics.indexOf(line)] ?: alignment
 +                                val isActive by remember(line, displayedLineEndTime, lyricsPositionState) {
@@ -1035,15 +1049,43 @@ index 4cea2d9..34be431 100644
 +                                    mainLineOnly = false,
 +                                )
 +                                if (backgroundLine != null) {
-+                                    val isLineActive = lyricsPositionState.value in line.time..displayedLineEndTime
-+                                    Text(
-+                                        text = backgroundLine,
-+                                        style = style.copy(fontSize = style.fontSize * 0.75f, fontWeight = FontWeight.Medium, textAlign = lineAlign),
-+                                        color = lyricColor.copy(alpha = if (isLineActive) 0.6f else 0.3f),
-+                                        maxLines = 1,
-+                                        overflow = TextOverflow.Ellipsis,
-+                                        modifier = Modifier.fillMaxWidth(),
-+                                    )
++                                    val isLineActive by remember(line, displayedLineEndTime, lyricsPositionState) {
++                                        derivedStateOf(structuralEqualityPolicy()) {
++                                            lyricsPositionState.value in line.time..displayedLineEndTime
++                                        }
++                                    }
++                                    val bgStyle =
++                                        style.copy(fontSize = style.fontSize * 0.75f, fontWeight = FontWeight.Medium, textAlign = lineAlign)
++                                    val bgColor = lyricColor.copy(alpha = if (isLineActive) 0.6f else 0.3f)
++                                    val animationStyle = LyricsAnimationStyle.fromString(Settings.shared.lyricsAnimationStyle)
++                                    if (backgroundWords != null && animationStyle != LyricsAnimationStyle.NONE) {
++                                        WordLevelLyrics(
++                                            mainText = backgroundLine,
++                                            words = backgroundWords,
++                                            isActiveLine = isLineActive,
++                                            positionProvider = { lyricsPositionState.value },
++                                            adjustedEndTimeMs = displayedLineEndTime,
++                                            lyricStyle = bgStyle,
++                                            lineColor = { bgColor },
++                                            expressiveAccent = lyricColor,
++                                            isBackground = true,
++                                            focusedAlpha = { 0.35f },
++                                            alignment = lineAlign,
++                                            textMeasurer = rememberTextMeasurer(),
++                                            isPlaying = isPlaying,
++                                            animationStyle = animationStyle,
++                                            showSyllableRomanization = false,
++                                        )
++                                    } else {
++                                        Text(
++                                            text = backgroundLine,
++                                            style = bgStyle,
++                                            color = bgColor,
++                                            maxLines = 1,
++                                            overflow = TextOverflow.Ellipsis,
++                                            modifier = Modifier.fillMaxWidth(),
++                                        )
++                                    }
 +                                }
 +                            }
                          }
@@ -1061,16 +1103,16 @@ index 4cea2d9..34be431 100644
 -                            mainLineOnly = hasBackground,
 -                        )
                      }
-@@ -2352,3 +2429,3 @@ internal fun ActiveLyricsLine(
+@@ -2352,3 +2468,3 @@ internal fun ActiveLyricsLine(
                              text = contextLyricsText(line),
 -                            style = style.copy(fontWeight = FontWeight.Medium),
 +                            style = style.copy(fontWeight = FontWeight.Medium, textAlign = lineAlignments[lyrics.indexOf(line)] ?: alignment),
                              color = lyricColor.copy(alpha = alpha),
-@@ -2406,2 +2483,6 @@ private val ActiveLyricsLineSpacing = 4.dp
+@@ -2406,2 +2522,6 @@ private val ActiveLyricsLineSpacing = 4.dp
  
 +private const val MaxActiveLyricsLines = 2
 +
-+private data class ActiveLyricsItem(val entry: LyricsEntry, val endTime: Long, val background: String?)
++private data class ActiveLyricsItem(val entry: LyricsEntry, val endTime: Long, val background: String?, val backgroundWords: List<WordTimestamp>?)
 +
  /** Height of [ActiveLyricsLine] with only its two-line active slot. */
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt
