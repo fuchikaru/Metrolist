@@ -1,12 +1,12 @@
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
-index 4e772ab..0781f19 100644
+index ed8a785..e5feead 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
-@@ -111,2 +111,3 @@ import androidx.compose.ui.graphics.drawscope.clipRect
+@@ -112,2 +112,3 @@ import androidx.compose.ui.graphics.drawscope.clipRect
  import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.graphics.rememberGraphicsLayer
  import androidx.compose.ui.input.key.Key
-@@ -183,5 +184,8 @@ import com.metrolist.android.playback.voiceSearchRequest
+@@ -185,5 +186,8 @@ import com.metrolist.android.playback.voiceSearchRequest
  import com.metrolist.android.ui.component.FloatingTopAppBar
 +import com.metrolist.android.ui.component.LocalTopBarBlur
  import com.metrolist.android.ui.component.TabTopBarHeight
@@ -15,8 +15,8 @@ index 4e772ab..0781f19 100644
  import com.metrolist.android.ui.component.floatingBarCircle
 +import com.metrolist.android.ui.component.rememberTopBarBlur
  import com.metrolist.android.ui.components.AccountMenu
-@@ -340,4 +344,8 @@ import com.metrolist.shared.ui.navigation.AdaptiveFormFactor
- import com.metrolist.shared.ui.navigation.AdaptiveHeightBreakpoint
+@@ -345,4 +349,8 @@ import com.metrolist.shared.ui.navigation.AdaptiveHeightBreakpoint
+ import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 +import com.metrolist.shared.ui.navigation.BlurSource
 +import com.metrolist.shared.ui.navigation.CardStickState
  import com.metrolist.shared.ui.navigation.DesktopContentMaxWidth
@@ -24,7 +24,7 @@ index 4e772ab..0781f19 100644
 +import com.metrolist.shared.ui.navigation.LocalCardNavBar
 +import com.metrolist.shared.ui.navigation.LocalCardStick
  import com.metrolist.shared.ui.navigation.LocalContentObscured
-@@ -830,2 +838,19 @@ fun MetrolistApp(
+@@ -845,2 +853,19 @@ fun MetrolistApp(
                  navigationSuiteType.isNavigationBar
 +        // RenderEffect blur needs Android 12; older versions keep the solid bar.
 +        val useBlurNavBar =
@@ -43,15 +43,15 @@ index 4e772ab..0781f19 100644
 +        SideEffect { miniBlurSource.color = miniBlurColor }
 +        val miniBlurSourceIfEnabled = miniBlurSource.takeIf { useBlurMiniPlayer }
 +        val navBarOverlaysContent = useFloatingNavBar || useBlurNavBar || useCardNavBar
-         val isImeVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
-@@ -869,4 +894,4 @@ fun MetrolistApp(
          val density = LocalDensity.current
+@@ -894,4 +919,4 @@ fun MetrolistApp(
+         val navigationBarBottomPadding = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
 -        var navigationBarContentInset by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
 -        var floatingNavBarHeight by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
 +        var navigationBarContentInset by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
 +        var floatingNavBarHeight by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
-         val safeBottomPadding =
-@@ -896,6 +921,6 @@ fun MetrolistApp(
+         val nonImeSafeBottom =
+@@ -926,6 +951,6 @@ fun MetrolistApp(
                  !hasBottomNavigation -> 0.dp
 -                useFloatingNavBar -> floatingNavBarHeight
 +                navBarOverlaysContent -> floatingNavBarHeight
@@ -60,12 +60,12 @@ index 4e772ab..0781f19 100644
 -        val navigationConsumesSpace = hasBottomNavigation && !useFloatingNavBar
 +        val navigationConsumesSpace = hasBottomNavigation && !navBarOverlaysContent
          val miniPlayerHeight =
-@@ -931,3 +956,3 @@ fun MetrolistApp(
+@@ -961,3 +986,3 @@ fun MetrolistApp(
              }
 -        val floatingContentInset = if (useFloatingNavBar && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
 +        val floatingContentInset = if (navBarOverlaysContent && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
          val visibleMiniPlayerContentInset =
-@@ -1418,2 +1443,10 @@ fun MetrolistApp(
+@@ -1471,2 +1496,10 @@ fun MetrolistApp(
                                  floatingNavigation = useFloatingNavBar,
 +                                navigationBarCard = useCardNavBar,
 +                                navigationBarExpansion = { playerBottomSheetState.progress },
@@ -76,12 +76,12 @@ index 4e772ab..0781f19 100644
 +                                    (if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface)
 +                                        .takeIf { useBlurNavBar },
                                  onFloatingNavigationOccupiedHeightChanged = {
-@@ -1464,3 +1497,3 @@ fun MetrolistApp(
+@@ -1518,3 +1551,3 @@ fun MetrolistApp(
                                          .onSizeChanged { size ->
 -                                            if (hasBottomNavigation && !useFloatingNavBar) {
 +                                            if (hasBottomNavigation && !navBarOverlaysContent) {
                                                  navigationBarContentInset =
-@@ -1486,2 +1519,10 @@ fun MetrolistApp(
+@@ -1540,2 +1573,10 @@ fun MetrolistApp(
                                      val topBarEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 +                                    val useBlurTopBar =
 +                                        Settings.shared.blurTopBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -92,7 +92,7 @@ index 4e772ab..0781f19 100644
 +                                            color = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
 +                                        )
                                      @Suppress("UnusedMaterial3ScaffoldPaddingParameter")
-@@ -1618,7 +1659,9 @@ fun MetrolistApp(
+@@ -1689,7 +1730,9 @@ fun MetrolistApp(
                                                  if (useFloatingTopBar) {
 -                                                    FloatingTopAppBar(
 -                                                        title = topBarTitle,
@@ -107,34 +107,34 @@ index 4e772ab..0781f19 100644
 +                                                        )
 +                                                    }
                                                  } else {
-@@ -1626,2 +1669,3 @@ fun MetrolistApp(
+@@ -1697,2 +1740,3 @@ fun MetrolistApp(
                                                          expandedHeight = TabTopBarHeight,
 +                                                        modifier = topBarBlur?.let { Modifier.blurBehind(it) } ?: Modifier,
                                                          navigationIcon = {
-@@ -1635,3 +1679,5 @@ fun MetrolistApp(
+@@ -1706,3 +1750,5 @@ fun MetrolistApp(
                                                                  containerColor =
 -                                                                    if (pureBlack) {
 +                                                                    if (topBarBlur != null) {
 +                                                                        Color.Transparent
 +                                                                    } else if (pureBlack) {
                                                                          Color.Black
-@@ -1641,3 +1687,5 @@ fun MetrolistApp(
+@@ -1712,3 +1758,5 @@ fun MetrolistApp(
                                                                  scrolledContainerColor =
 -                                                                    if (pureBlack) {
 +                                                                    if (topBarBlur != null) {
 +                                                                        Color.Transparent
 +                                                                    } else if (pureBlack) {
                                                                          Color.Black
-@@ -1663,2 +1711,3 @@ fun MetrolistApp(
+@@ -1734,2 +1782,3 @@ fun MetrolistApp(
                                                  .fillMaxSize()
 +                                                .then(topBarBlur?.content ?: Modifier)
                                                  .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
-@@ -1850,3 +1899,3 @@ fun MetrolistApp(
+@@ -1932,3 +1981,3 @@ fun MetrolistApp(
                                          val bottomInset =
 -                                            if (navigationConsumesSpace && playerBottomSheetState.progress <= 0f) {
 +                                            if ((navigationConsumesSpace || useBlurNavBar || useCardNavBar) && playerBottomSheetState.progress <= 0f) {
                                                  navigationBottomInset.toPx()
-@@ -1901,45 +1950,51 @@ fun MetrolistApp(
+@@ -1983,45 +2032,51 @@ fun MetrolistApp(
                              morphCollapsedContainer = true,
 +                            backdropBlur = miniBlurSourceIfEnabled,
                              collapsedContent = {
@@ -228,7 +228,7 @@ index 4e772ab..0781f19 100644
 +                                    }
                                  }
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
-index 2256061..3f01a8d 100644
+index 4c78a84..2fcacb8 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/Navigation.kt
 @@ -54,2 +54,4 @@ import com.metrolist.shared.ui.navigation.AdaptiveNavigationItem
@@ -245,7 +245,7 @@ index 2256061..3f01a8d 100644
 +    navigationBarStick: CardStickState? = null,
 +    navigationBlurSource: BlurSource? = null,
      selectedItemFocusRequester: FocusRequester = FocusRequester.Default,
-@@ -208,2 +216,8 @@ fun MetrolistNavigationScaffold(
+@@ -209,2 +217,8 @@ fun MetrolistNavigationScaffold(
          onFloatingNavigationOccupiedHeightChanged = onFloatingNavigationOccupiedHeightChanged,
 +        navigationBarBlurColor = navigationBarBlurColor,
 +        navigationBarCard = navigationBarCard,
@@ -400,7 +400,7 @@ index 0000000..c7c0e9c
 +        }
 +}
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
-index ce6bba4..ed75aa4 100644
+index 1468272..b05af3a 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
 @@ -50,2 +50,3 @@ import androidx.compose.material3.Text
@@ -420,7 +420,7 @@ index ce6bba4..ed75aa4 100644
  import kotlin.math.PI
 +import kotlin.math.abs
  import kotlin.math.absoluteValue
-@@ -383,2 +388,34 @@ fun MiniPlayer(
+@@ -384,2 +389,34 @@ fun MiniPlayer(
          if (isExpressiveMiniPlayer) {
 +            // Over the card bar a swipe resists at first, tugging the bar, then snaps free.
 +            val stick = LocalCardStick.current.takeIf { LocalCardNavBar.current }
@@ -455,7 +455,7 @@ index ce6bba4..ed75aa4 100644
 +                }
 +            }
              val database: MusicDatabase = koinInject()
-@@ -431,3 +468,6 @@ fun MiniPlayer(
+@@ -432,3 +469,6 @@ fun MiniPlayer(
                          .tvFocusHighlight(scale = 1f)
 -                        .graphicsLayer { translationX = dragOffset.value.x },
 +                        .graphicsLayer {
@@ -464,10 +464,10 @@ index ce6bba4..ed75aa4 100644
 +                        },
                  onDpadExpand = {
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 56878d3..14491b3 100644
+index 6d23cd3..ef0acc8 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -1205,2 +1205,10 @@
+@@ -1200,2 +1200,10 @@
      <string name="appearance_slim_bottom_nav_description">Remove labels from the navigation bar</string>
 +    <string name="appearance_blur_bottom_nav">Blur navigation bar</string>
 +    <string name="appearance_blur_bottom_nav_description">Blur the content behind the navigation bar. Requires Android 12 or later</string>
@@ -479,10 +479,10 @@ index 56878d3..14491b3 100644
 +    <string name="appearance_blur_top_bar_description">Blur the content behind the top bar on main tabs. Requires Android 12 or later</string>
      <!-- Translators: Option label for the floating bottom navigation bar in the Appearance settings. -->
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
-index f22f6ce..31ef573 100644
+index 1927657..3c678b9 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
-@@ -63,2 +63,6 @@ val SlimNavBarKey = "slimNavBar"
+@@ -71,2 +71,6 @@ val SlimNavBarKey = "slimNavBar"
  val FloatingNavBarKey = "floatingNavBar"
 +val BlurNavBarKey = "blurNavBar"
 +val BlurMiniPlayerKey = "blurMiniPlayer"
@@ -490,20 +490,20 @@ index f22f6ce..31ef573 100644
 +val CardNavBarKey = "cardNavBar"
  val FloatingTopBarKey = "floatingTopBar"
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
-index b7942d2..e216904 100644
+index 0aabad8..e2910e1 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
-@@ -58,2 +58,5 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
+@@ -61,2 +61,5 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
  import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
 +import com.metrolist.shared.constants.BlurMiniPlayerKey
 +import com.metrolist.shared.constants.BlurNavBarKey
 +import com.metrolist.shared.constants.BlurTopBarKey
  import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
-@@ -72,2 +75,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
+@@ -75,2 +78,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
  import com.metrolist.shared.constants.CarLightsVividKey
 +import com.metrolist.shared.constants.CardNavBarKey
  import com.metrolist.shared.constants.CastEnabledKey
-@@ -496,2 +500,6 @@ class Settings(
+@@ -513,2 +517,6 @@ class Settings(
      var floatingNavBar by preference(FloatingNavBarKey, false)
 +    var blurNavBar by preference(BlurNavBarKey, false)
 +    var blurMiniPlayer by preference(BlurMiniPlayerKey, false)
@@ -511,7 +511,7 @@ index b7942d2..e216904 100644
 +    var cardNavBar by preference(CardNavBarKey, false)
      var floatingTopBar by preference(FloatingTopBarKey, false)
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt
-index c044e45..7db4d69 100644
+index cd17a37..01e652a 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt
 @@ -49,2 +49,3 @@ import androidx.compose.ui.geometry.RoundRect
@@ -537,30 +537,30 @@ index c044e45..7db4d69 100644
  import androidx.compose.ui.unit.dp
 +import com.metrolist.shared.ui.navigation.BlurSource
  import com.metrolist.shared.ui.navigation.NavigationBackHandler
-@@ -207,2 +214,4 @@ fun BottomSheet(
+@@ -206,2 +213,4 @@ fun BottomSheet(
      morphCollapsedContainer: Boolean = false,
 +    // Blurs the content behind the collapsed container, tinted with its own color.
 +    backdropBlur: BlurSource? = null,
      backHandlerEnabled: Boolean = true,
-@@ -215,2 +224,6 @@ fun BottomSheet(
+@@ -214,2 +223,6 @@ fun BottomSheet(
      val outlineCache = remember { PlayerSheetOutlineCache() }
 +    val blurActive = morphCollapsedContainer && backdropBlur != null
 +    val blurLayer = rememberGraphicsLayer()
 +    val blurRadius = with(density) { 24.dp.toPx() }
 +    var sheetPosition by remember { mutableStateOf(Offset.Zero) }
      val motionScheme = MaterialTheme.motionScheme
-@@ -318,2 +331,3 @@ fun BottomSheet(
+@@ -357,2 +370,3 @@ fun BottomSheet(
                  .fillMaxSize()
 +                .then(if (blurActive) Modifier.onGloballyPositioned { sheetPosition = it.positionInRoot() } else Modifier)
                  .graphicsLayer {
-@@ -342,3 +356,5 @@ fun BottomSheet(
+@@ -381,3 +395,5 @@ fun BottomSheet(
                          }
 -                    shadowElevation = if (style != null) style.elevation.toPx() * (1f - state.progress.coerceIn(0f, 0.5f) * 2f) else 0f
 +                    // A shadow would show through the translucent container as a dark patch.
 +                    shadowElevation =
 +                        if (style != null && !blurActive) style.elevation.toPx() * (1f - state.progress.coerceIn(0f, 0.5f) * 2f) else 0f
                      clip = true
-@@ -361,3 +377,17 @@ fun BottomSheet(
+@@ -401,3 +417,17 @@ fun BottomSheet(
                          val color = if (style != null) lerp(style.color.copy(alpha = 1f), expandedColor, progress) else expandedColor
 -                        drawOutline(outline, color)
 +                        if (backdropBlur != null && blurActive && progress < 1f) {
@@ -607,28 +607,24 @@ index 3f0e324..685f991 100644
 +            PlayerSheetContainerStyle(color, cornerRadius, expressive, elevation, border, bottomCornerRadius)
          }
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/design/expressive/components/ExpressiveMiniPlayer.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/design/expressive/components/ExpressiveMiniPlayer.kt
-index ac60313..9074662 100644
+index c0912be..6ab7453 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/design/expressive/components/ExpressiveMiniPlayer.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/design/expressive/components/ExpressiveMiniPlayer.kt
 @@ -11,2 +11,3 @@ import androidx.compose.animation.core.Animatable
  import androidx.compose.animation.core.Spring
 +import androidx.compose.animation.core.animateDpAsState
  import androidx.compose.animation.core.spring
-@@ -65,2 +66,3 @@ import androidx.compose.ui.text.font.FontWeight
- import androidx.compose.ui.text.style.TextOverflow
-+import androidx.compose.ui.unit.Dp
- import androidx.compose.ui.unit.LayoutDirection
-@@ -94,2 +96,4 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
+@@ -96,2 +97,4 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
  import com.metrolist.shared.ui.icons.MetrolistIcons
 +import com.metrolist.shared.ui.navigation.LocalCardNavBar
 +import com.metrolist.shared.ui.navigation.LocalCardStick
  import com.metrolist.shared.ui.theme.rememberReducedMotion
-@@ -104,2 +108,14 @@ private val ExpressiveMiniPlayerProgressRingSize = 54.dp
+@@ -119,2 +122,14 @@ fun expressiveMiniPlayerHeight(): Dp =
  
 +/** Flat against the card bar, rounded again once a swipe breaks the two apart. */
 +@Composable
-+private fun miniPlayerBottomRadius(): Dp {
-+    if (!LocalCardNavBar.current) return ExpressiveMiniPlayerCornerRadius
++private fun miniPlayerBottomRadius(default: Dp): Dp {
++    if (!LocalCardNavBar.current) return default
 +    // Stays below the top radius, so the sheet keeps the same shape family while it animates.
 +    val radius by animateDpAsState(
 +        if (LocalCardStick.current?.detached == true) 28.dp else 8.dp,
@@ -638,12 +634,12 @@ index ac60313..9074662 100644
 +}
 +
  @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@@ -212,2 +228,3 @@ fun ExpressiveMiniPlayer(
-         cornerRadius = ExpressiveMiniPlayerCornerRadius,
-+        bottomCornerRadius = miniPlayerBottomRadius(),
+@@ -229,2 +244,3 @@ fun ExpressiveMiniPlayer(
+         cornerRadius = playerHeight / 2,
++        bottomCornerRadius = miniPlayerBottomRadius(playerHeight / 2),
          expressive = true,
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
-index 1d8df97..3dd56bd 100644
+index 8a0c5d4..0466ad1 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/AdaptiveNavigationScaffold.kt
 @@ -16,2 +16,4 @@ import androidx.compose.animation.scaleOut
@@ -651,16 +647,16 @@ index 1d8df97..3dd56bd 100644
 +import androidx.compose.animation.slideInVertically
 +import androidx.compose.animation.slideOutVertically
  import androidx.compose.animation.togetherWith
-@@ -41,2 +43,3 @@ import androidx.compose.foundation.lazy.rememberLazyListState
+@@ -40,2 +42,3 @@ import androidx.compose.foundation.lazy.rememberLazyListState
  import androidx.compose.foundation.rememberScrollState
 +import androidx.compose.foundation.shape.RoundedCornerShape
- import androidx.compose.foundation.verticalScroll
-@@ -50,2 +53,4 @@ import androidx.compose.material3.LocalContentColor
+ import androidx.compose.foundation.selection.selectableGroup
+@@ -48,2 +51,4 @@ import androidx.compose.material3.LocalContentColor
  import androidx.compose.material3.MaterialTheme
 +import androidx.compose.material3.NavigationBar
 +import androidx.compose.material3.NavigationBarItem
- import androidx.compose.material3.NavigationDrawerItem
-@@ -82,6 +87,19 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.material3.NavigationItemIconPosition
+@@ -76,6 +81,19 @@ import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
 +import androidx.compose.ui.draw.clip
  import androidx.compose.ui.draw.clipToBounds
@@ -680,7 +676,7 @@ index 1d8df97..3dd56bd 100644
  import androidx.compose.ui.layout.onSizeChanged
 +import androidx.compose.ui.layout.positionInRoot
  import androidx.compose.ui.platform.LocalDensity
-@@ -302,2 +320,13 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -295,2 +313,13 @@ fun <T> AdaptiveNavigationScaffold(
      floatingSeparateKey: T? = null,
 +    // A non-null color draws the bottom bar over the content, blurred and tinted with that color.
 +    navigationBarBlurColor: Color? = null,
@@ -694,7 +690,7 @@ index 1d8df97..3dd56bd 100644
 +    // Records the content for the mini player to blur, even while the navigation bar does not.
 +    navigationBlurSource: BlurSource? = null,
      onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
-@@ -365,4 +394,11 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -354,4 +383,11 @@ fun <T> AdaptiveNavigationScaffold(
      val floatingBar = floatingNavigation && navigationSuiteType.isNavigationBar
 -    val slimBar = !floatingBar && navigationSuiteType.isShortNavigationBar
 -    val customNavigation = desktopRail || floatingBar || slimBar
@@ -708,7 +704,7 @@ index 1d8df97..3dd56bd 100644
 +    val recordColor = blurColor ?: navigationBlurSource?.color
 +    var contentPosition by remember { mutableStateOf(Offset.Zero) }
      val density = LocalDensity.current
-@@ -404,3 +440,23 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -388,3 +424,23 @@ fun <T> AdaptiveNavigationScaffold(
                  ) {
 -                    Box(Modifier.fillMaxSize().then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)) {
 +                    Box(
@@ -733,7 +729,7 @@ index 1d8df97..3dd56bd 100644
 +                            ),
 +                    ) {
                          // Custom navigation layouts use the same content color as a Material surface.
-@@ -408,2 +464,26 @@ fun <T> AdaptiveNavigationScaffold(
+@@ -392,2 +448,26 @@ fun <T> AdaptiveNavigationScaffold(
                      }
 +                    if (overlayBar) {
 +                        Box(
@@ -760,7 +756,7 @@ index 1d8df97..3dd56bd 100644
 +                        }
 +                    }
                      if (floatingBar) {
-@@ -670,2 +750,104 @@ private fun <T> DesktopWideNavigationRail(
+@@ -681,2 +761,104 @@ private fun <T> SlimNavigationBarContent(
  
 +@Composable
 +private fun <T> OverlayNavigationBar(
@@ -900,7 +896,7 @@ index 0000000..ac203e1
 +    var position by mutableStateOf(Offset.Zero)
 +}
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/FloatingNavigationBar.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/FloatingNavigationBar.kt
-index f49f055..092afa2 100644
+index c0db689..6b09214 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/FloatingNavigationBar.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/navigation/FloatingNavigationBar.kt
 @@ -36,3 +36,6 @@ import androidx.compose.runtime.compositionLocalOf
@@ -928,10 +924,10 @@ index f49f055..092afa2 100644
 +
  private val FloatingBarHeight = 64.dp
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
-index 000381d..e562a9a 100644
+index f3ac4bd..6dfaad1 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
-@@ -508,2 +508,24 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
+@@ -510,2 +510,24 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                  ) { settings.slimNavBar = it }
 +                if (host.platform == SettingsPlatform.ANDROID) {
 +                    switch(
@@ -956,7 +952,7 @@ index 000381d..e562a9a 100644
 +                    ) { settings.cardNavBar = it }
 +                }
                  switch(
-@@ -521,2 +543,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
+@@ -523,2 +545,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                      ) { settings.floatingTopBar = it }
 +                    switch(
 +                        id = "blurTopBar",
