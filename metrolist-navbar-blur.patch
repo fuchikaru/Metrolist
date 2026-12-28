@@ -660,23 +660,36 @@ index 3f0e324..685f991 100644
 +            PlayerSheetContainerStyle(color, cornerRadius, expressive, elevation, border, bottomCornerRadius)
          }
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/lyrics/LyricsView.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/lyrics/LyricsView.kt
-index 55df84b..20f7b3c 100755
+index 55df84b..dc4f920 100755
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/lyrics/LyricsView.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/lyrics/LyricsView.kt
 @@ -108,2 +108,3 @@ import androidx.compose.ui.text.withStyle
  import androidx.compose.ui.unit.Constraints
 +import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
-@@ -295,2 +296,3 @@ fun LyricsView(
+@@ -295,2 +296,4 @@ fun LyricsView(
      textSizeMultiplier: Float = 1.0f,
 +    itemGap: Dp = LYRICS_ITEM_GAP_DP,
++    activeLineAtTop: Boolean = false,
      textColor: Color = Color.White,
-@@ -756,3 +758,3 @@ fun LyricsView(
+@@ -707,4 +710,10 @@ fun LyricsView(
+         }
+-        val anchorY = viewportHeightPx * LYRICS_ANCHOR_RATIO
+         val activeLineHalfHeightPx = activeLineGroupHeightPx / 2f
++        // The preview keeps the active line at the top and lets the next lines trail below it.
++        val anchorY =
++            if (activeLineAtTop) {
++                (activeLineHalfHeightPx + with(density) { 4.dp.toPx() }).coerceAtMost(viewportHeightPx * LYRICS_ANCHOR_RATIO)
++            } else {
++                viewportHeightPx * LYRICS_ANCHOR_RATIO
++            }
+         val topBlurEndPx =
+@@ -756,3 +765,3 @@ fun LyricsView(
  
 -        val gapPx = with(density) { LYRICS_ITEM_GAP_DP.roundToPx() }
 +        val gapPx = with(density) { itemGap.roundToPx() }
          val latestAnchorPx by rememberUpdatedState(anchorPx)
-@@ -1552,3 +1554,3 @@ fun LyricsView(
+@@ -1552,3 +1561,3 @@ fun LyricsView(
                                                  Box(
 -                                                    modifier = Modifier.fillMaxWidth().padding(bottom = LYRICS_ITEM_GAP_DP),
 +                                                    modifier = Modifier.fillMaxWidth().padding(bottom = itemGap),
@@ -999,7 +1012,7 @@ index c0db689..6b09214 100644
 +
  private val FloatingBarHeight = 64.dp
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
-index 4cea2d9..19c2aa4 100644
+index 4cea2d9..49e4d4e 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 @@ -72,2 +72,3 @@ import androidx.compose.runtime.mutableIntStateOf
@@ -1016,36 +1029,38 @@ index 4cea2d9..19c2aa4 100644
  import androidx.compose.ui.graphics.Brush
 +import androidx.compose.ui.graphics.CompositingStrategy
  import androidx.compose.ui.graphics.Color
-@@ -113,2 +117,3 @@ import androidx.compose.ui.unit.Constraints
- import androidx.compose.ui.unit.Dp
-+import androidx.compose.ui.unit.Dp
- import androidx.compose.ui.unit.LayoutDirection
-@@ -148,2 +153,3 @@ import com.metrolist.shared.model.AgentInfo
+@@ -148,2 +152,3 @@ import com.metrolist.shared.model.AgentInfo
  import com.metrolist.shared.model.LyricsEntry
 +import com.metrolist.shared.model.WordTimestamp
  import com.metrolist.shared.model.RepeatMode
+@@ -179,2 +184,3 @@ import com.metrolist.shared.ui.components.isLightPlayerAppTheme
+ import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
++import com.metrolist.shared.ui.components.lyrics.LYRICS_LINE_HORIZONTAL_PADDING
+ import com.metrolist.shared.ui.components.lyrics.LocalCompactPlayerLyrics
 @@ -182,2 +188,5 @@ import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
  import com.metrolist.shared.ui.components.lyrics.LyricsView
 +import com.metrolist.shared.ui.components.lyrics.backgroundText
 +import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
 +import com.metrolist.shared.ui.components.lyrics.words.WordLevelLyrics
  import com.metrolist.shared.ui.components.lyrics.contextLyricsText
-@@ -2164,2 +2173,4 @@ internal fun LyricsViewWithPosition(
+@@ -2164,2 +2173,5 @@ internal fun LyricsViewWithPosition(
      isBuffering: Boolean = false,
 +    textSizeMultiplier: Float? = null,
 +    itemGap: Dp? = null,
++    activeLineAtTop: Boolean = false,
      modifier: Modifier = Modifier,
-@@ -2173,3 +2184,4 @@ internal fun LyricsViewWithPosition(
+@@ -2173,3 +2185,5 @@ internal fun LyricsViewWithPosition(
          noLyricsText = stringResource(Res.string.lyrics_not_found),
 -        textSizeMultiplier = if (LocalCompactPlayerLyrics.current) 0.9f else 1f,
 +        textSizeMultiplier = textSizeMultiplier ?: if (LocalCompactPlayerLyrics.current) 0.9f else 1f,
 +        itemGap = itemGap ?: 16.dp,
++        activeLineAtTop = activeLineAtTop,
          translationProgress = uiState.lyricsTranslationProgress,
-@@ -2214,2 +2226,3 @@ internal fun ActiveLyricsLine(
+@@ -2214,2 +2228,3 @@ internal fun ActiveLyricsLine(
      hasBackground: Boolean = false,
 +    agents: Map<String, AgentInfo> = emptyMap(),
      aboveArtwork: Boolean = false,
-@@ -2222,2 +2235,52 @@ internal fun ActiveLyricsLine(
+@@ -2222,2 +2237,60 @@ internal fun ActiveLyricsLine(
      if (!showLyrics || !LyricsUtils.hasPlaybackTiming(lyrics)) return
 +    if (Settings.shared.lyricsPreviewOnPlayer) {
 +        // Small lyrics screen with faded edges; a tap opens the full one.
@@ -1062,7 +1077,7 @@ index 4cea2d9..19c2aa4 100644
 +                            brush =
 +                                Brush.verticalGradient(
 +                                    0f to Color.Transparent,
-+                                    0.22f to Color.Black,
++                                    0.06f to Color.Black,
 +                                    0.78f to Color.Black,
 +                                    1f to Color.Transparent,
 +                                ),
@@ -1084,7 +1099,15 @@ index 4cea2d9..19c2aa4 100644
 +                isBuffering = isBuffering,
 +                textSizeMultiplier = Settings.shared.lyricsPreviewTextSize / 100f,
 +                itemGap = Settings.shared.lyricsPreviewItemGap.dp,
-+                modifier = Modifier.fillMaxSize(),
++                activeLineAtTop = true,
++                // Cancels the lines' own side padding, so the text lines up with the title.
++                modifier =
++                    Modifier.fillMaxSize().layout { measurable, constraints ->
++                        val extra = (LYRICS_LINE_HORIZONTAL_PADDING * 2).roundToPx()
++                        val width = constraints.maxWidth + extra
++                        val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
++                        layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
++                    },
 +            )
 +            // Sits over the lyrics, so a tap opens the lyrics screen instead of seeking.
 +            Box(
@@ -1098,7 +1121,7 @@ index 4cea2d9..19c2aa4 100644
 +        return
 +    }
      val lyricsPositionState =
-@@ -2258,2 +2321,55 @@ internal fun ActiveLyricsLine(
+@@ -2258,2 +2331,55 @@ internal fun ActiveLyricsLine(
  
 +    // Lines that overlap the current one, such as a second singer, are active together.
 +    // Background vocals are shown as a small sub line under the main line.
@@ -1154,7 +1177,7 @@ index 4cea2d9..19c2aa4 100644
 +    }
 +
      val hasVisibleLine = currentLine != null && (!fillHeight || currentLine.text.isNotBlank())
-@@ -2303,5 +2419,15 @@ internal fun ActiveLyricsLine(
+@@ -2303,5 +2429,15 @@ internal fun ActiveLyricsLine(
              val reservedLineHeight = lineHeight * 2
 +            // Each singer keeps the side they have on the full lyrics screen.
 +            val lineAlignments =
@@ -1171,7 +1194,7 @@ index 4cea2d9..19c2aa4 100644
 -                    targetState = currentLine to lineEndTime,
 +                    targetState = activeEntries,
                      transitionSpec = {
-@@ -2317,20 +2443,67 @@ internal fun ActiveLyricsLine(
+@@ -2317,20 +2453,67 @@ internal fun ActiveLyricsLine(
                              .wrapContentHeight(Alignment.CenterVertically),
 -                ) { (line, displayedLineEndTime) ->
 -                    if (line != null) {
@@ -1256,12 +1279,12 @@ index 4cea2d9..19c2aa4 100644
 -                            mainLineOnly = hasBackground,
 -                        )
                      }
-@@ -2352,3 +2525,3 @@ internal fun ActiveLyricsLine(
+@@ -2352,3 +2535,3 @@ internal fun ActiveLyricsLine(
                              text = contextLyricsText(line),
 -                            style = style.copy(fontWeight = FontWeight.Medium),
 +                            style = style.copy(fontWeight = FontWeight.Medium, textAlign = lineAlignments[lyrics.indexOf(line)] ?: alignment),
                              color = lyricColor.copy(alpha = alpha),
-@@ -2406,2 +2579,7 @@ private val ActiveLyricsLineSpacing = 4.dp
+@@ -2406,2 +2589,7 @@ private val ActiveLyricsLineSpacing = 4.dp
  
 +private const val MaxActiveLyricsLines = 2
 +
