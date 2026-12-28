@@ -1,12 +1,18 @@
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
-index ed8a785..e5feead 100644
+index ed8a785..e087c64 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/MetrolistApp.kt
-@@ -112,2 +112,3 @@ import androidx.compose.ui.graphics.drawscope.clipRect
+@@ -108,6 +108,9 @@ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.BlurEffect
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.CompositingStrategy
++import androidx.compose.ui.graphics.TileMode
+ import androidx.compose.ui.graphics.drawscope.clipRect
  import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.graphics.rememberGraphicsLayer
  import androidx.compose.ui.input.key.Key
-@@ -185,5 +186,8 @@ import com.metrolist.android.playback.voiceSearchRequest
+@@ -185,5 +188,8 @@ import com.metrolist.android.playback.voiceSearchRequest
  import com.metrolist.android.ui.component.FloatingTopAppBar
 +import com.metrolist.android.ui.component.LocalTopBarBlur
  import com.metrolist.android.ui.component.TabTopBarHeight
@@ -15,7 +21,7 @@ index ed8a785..e5feead 100644
  import com.metrolist.android.ui.component.floatingBarCircle
 +import com.metrolist.android.ui.component.rememberTopBarBlur
  import com.metrolist.android.ui.components.AccountMenu
-@@ -345,4 +349,8 @@ import com.metrolist.shared.ui.navigation.AdaptiveHeightBreakpoint
+@@ -345,4 +351,8 @@ import com.metrolist.shared.ui.navigation.AdaptiveHeightBreakpoint
  import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 +import com.metrolist.shared.ui.navigation.BlurSource
 +import com.metrolist.shared.ui.navigation.CardStickState
@@ -24,7 +30,7 @@ index ed8a785..e5feead 100644
 +import com.metrolist.shared.ui.navigation.LocalCardNavBar
 +import com.metrolist.shared.ui.navigation.LocalCardStick
  import com.metrolist.shared.ui.navigation.LocalContentObscured
-@@ -845,2 +853,19 @@ fun MetrolistApp(
+@@ -845,2 +855,19 @@ fun MetrolistApp(
                  navigationSuiteType.isNavigationBar
 +        // RenderEffect blur needs Android 12; older versions keep the solid bar.
 +        val useBlurNavBar =
@@ -44,14 +50,14 @@ index ed8a785..e5feead 100644
 +        val miniBlurSourceIfEnabled = miniBlurSource.takeIf { useBlurMiniPlayer }
 +        val navBarOverlaysContent = useFloatingNavBar || useBlurNavBar || useCardNavBar
          val density = LocalDensity.current
-@@ -894,4 +919,4 @@ fun MetrolistApp(
+@@ -894,4 +921,4 @@ fun MetrolistApp(
          val navigationBarBottomPadding = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
 -        var navigationBarContentInset by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
 -        var floatingNavBarHeight by remember(navigationSuiteType, useFloatingNavBar, density) { mutableStateOf(0.dp) }
 +        var navigationBarContentInset by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
 +        var floatingNavBarHeight by remember(navigationSuiteType, navBarOverlaysContent, density) { mutableStateOf(0.dp) }
          val nonImeSafeBottom =
-@@ -926,6 +951,6 @@ fun MetrolistApp(
+@@ -926,6 +953,6 @@ fun MetrolistApp(
                  !hasBottomNavigation -> 0.dp
 -                useFloatingNavBar -> floatingNavBarHeight
 +                navBarOverlaysContent -> floatingNavBarHeight
@@ -60,12 +66,12 @@ index ed8a785..e5feead 100644
 -        val navigationConsumesSpace = hasBottomNavigation && !useFloatingNavBar
 +        val navigationConsumesSpace = hasBottomNavigation && !navBarOverlaysContent
          val miniPlayerHeight =
-@@ -961,3 +986,3 @@ fun MetrolistApp(
+@@ -961,3 +988,3 @@ fun MetrolistApp(
              }
 -        val floatingContentInset = if (useFloatingNavBar && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
 +        val floatingContentInset = if (navBarOverlaysContent && shouldShowNavigationBar) floatingNavBarHeight else 0.dp
          val visibleMiniPlayerContentInset =
-@@ -1471,2 +1496,10 @@ fun MetrolistApp(
+@@ -1471,2 +1498,10 @@ fun MetrolistApp(
                                  floatingNavigation = useFloatingNavBar,
 +                                navigationBarCard = useCardNavBar,
 +                                navigationBarExpansion = { playerBottomSheetState.progress },
@@ -76,12 +82,33 @@ index ed8a785..e5feead 100644
 +                                    (if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface)
 +                                        .takeIf { useBlurNavBar },
                                  onFloatingNavigationOccupiedHeightChanged = {
-@@ -1518,3 +1551,3 @@ fun MetrolistApp(
+@@ -1487,3 +1522,19 @@ fun MetrolistApp(
+                                         .fillMaxSize()
+-                                        .windowInsetsPadding(horizontalSystemBars.only(WindowInsetsSides.Horizontal))
++                                        .then(
++                                            if (useBlurMiniPlayer) {
++                                                // Blurs the page behind the player while it is pulled up.
++                                                Modifier.graphicsLayer {
++                                                    val amount = (playerBottomSheetState.progress / 0.6f).coerceIn(0f, 1f)
++                                                    renderEffect =
++                                                        if (amount > 0.01f) {
++                                                            val radius = 24.dp.toPx() * amount
++                                                            BlurEffect(radius, radius, TileMode.Clamp)
++                                                        } else {
++                                                            null
++                                                        }
++                                                }
++                                            } else {
++                                                Modifier
++                                            },
++                                        ).windowInsetsPadding(horizontalSystemBars.only(WindowInsetsSides.Horizontal))
+                                         .focusProperties {
+@@ -1518,3 +1569,3 @@ fun MetrolistApp(
                                          .onSizeChanged { size ->
 -                                            if (hasBottomNavigation && !useFloatingNavBar) {
 +                                            if (hasBottomNavigation && !navBarOverlaysContent) {
                                                  navigationBarContentInset =
-@@ -1540,2 +1573,10 @@ fun MetrolistApp(
+@@ -1540,2 +1591,10 @@ fun MetrolistApp(
                                      val topBarEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 +                                    val useBlurTopBar =
 +                                        Settings.shared.blurTopBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -92,7 +119,7 @@ index ed8a785..e5feead 100644
 +                                            color = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
 +                                        )
                                      @Suppress("UnusedMaterial3ScaffoldPaddingParameter")
-@@ -1689,7 +1730,9 @@ fun MetrolistApp(
+@@ -1689,7 +1748,9 @@ fun MetrolistApp(
                                                  if (useFloatingTopBar) {
 -                                                    FloatingTopAppBar(
 -                                                        title = topBarTitle,
@@ -107,34 +134,34 @@ index ed8a785..e5feead 100644
 +                                                        )
 +                                                    }
                                                  } else {
-@@ -1697,2 +1740,3 @@ fun MetrolistApp(
+@@ -1697,2 +1758,3 @@ fun MetrolistApp(
                                                          expandedHeight = TabTopBarHeight,
 +                                                        modifier = topBarBlur?.let { Modifier.blurBehind(it) } ?: Modifier,
                                                          navigationIcon = {
-@@ -1706,3 +1750,5 @@ fun MetrolistApp(
+@@ -1706,3 +1768,5 @@ fun MetrolistApp(
                                                                  containerColor =
 -                                                                    if (pureBlack) {
 +                                                                    if (topBarBlur != null) {
 +                                                                        Color.Transparent
 +                                                                    } else if (pureBlack) {
                                                                          Color.Black
-@@ -1712,3 +1758,5 @@ fun MetrolistApp(
+@@ -1712,3 +1776,5 @@ fun MetrolistApp(
                                                                  scrolledContainerColor =
 -                                                                    if (pureBlack) {
 +                                                                    if (topBarBlur != null) {
 +                                                                        Color.Transparent
 +                                                                    } else if (pureBlack) {
                                                                          Color.Black
-@@ -1734,2 +1782,3 @@ fun MetrolistApp(
+@@ -1734,2 +1800,3 @@ fun MetrolistApp(
                                                  .fillMaxSize()
 +                                                .then(topBarBlur?.content ?: Modifier)
                                                  .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
-@@ -1932,3 +1981,3 @@ fun MetrolistApp(
+@@ -1932,3 +1999,3 @@ fun MetrolistApp(
                                          val bottomInset =
 -                                            if (navigationConsumesSpace && playerBottomSheetState.progress <= 0f) {
 +                                            if ((navigationConsumesSpace || useBlurNavBar || useCardNavBar) && playerBottomSheetState.progress <= 0f) {
                                                  navigationBottomInset.toPx()
-@@ -1983,45 +2032,51 @@ fun MetrolistApp(
+@@ -1983,45 +2050,51 @@ fun MetrolistApp(
                              morphCollapsedContainer = true,
 +                            backdropBlur = miniBlurSourceIfEnabled,
                              collapsedContent = {
@@ -400,7 +427,7 @@ index 0000000..c7c0e9c
 +        }
 +}
 diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
-index 1468272..b05af3a 100644
+index 1468272..53a0e72 100644
 --- a/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
 +++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/components/MiniPlayer.kt
 @@ -50,2 +50,3 @@ import androidx.compose.material3.Text
@@ -413,7 +440,7 @@ index 1468272..b05af3a 100644
  import androidx.compose.ui.Alignment
 @@ -166,2 +168,4 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
  import com.metrolist.shared.ui.icons.MetrolistIcons
-+import com.metrolist.shared.ui.navigation.LocalCardNavBar
++import com.metrolist.shared.ui.navigation.CardStickState
 +import com.metrolist.shared.ui.navigation.LocalCardStick
  import com.metrolist.shared.ui.player.shouldShowMusicVideoSurface
 @@ -180,2 +184,3 @@ import timber.log.Timber
@@ -422,8 +449,8 @@ index 1468272..b05af3a 100644
  import kotlin.math.absoluteValue
 @@ -384,2 +389,34 @@ fun MiniPlayer(
          if (isExpressiveMiniPlayer) {
-+            // Over the card bar a swipe resists at first, tugging the bar, then snaps free.
-+            val stick = LocalCardStick.current.takeIf { LocalCardNavBar.current }
++            // A swipe resists at first (tugging the card bar when there is one), then snaps free.
++            val stick = LocalCardStick.current ?: remember { CardStickState() }
 +            val detachDistance = swipeThreshold * 0.6f
 +            var detached by remember { mutableStateOf(false) }
 +            val attach =
