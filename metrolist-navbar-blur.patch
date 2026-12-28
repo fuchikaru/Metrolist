@@ -491,13 +491,15 @@ index 1468272..53a0e72 100644
 +                        },
                  onDpadExpand = {
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 6d23cd3..ef0acc8 100644
+index 6d23cd3..a37fc41 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -1200,2 +1200,10 @@
+@@ -1200,2 +1200,12 @@
      <string name="appearance_slim_bottom_nav_description">Remove labels from the navigation bar</string>
 +    <string name="appearance_blur_bottom_nav">Blur navigation bar</string>
 +    <string name="appearance_blur_bottom_nav_description">Blur the content behind the navigation bar. Requires Android 12 or later</string>
++    <string name="lyrics_preview_on_player">Lyrics preview (experimental)</string>
++    <string name="lyrics_preview_on_player_desc">Show a small scrolling lyrics view with faded edges below the artwork or video. Tap it to open the lyrics screen</string>
 +    <string name="appearance_blur_mini_player">Blur mini player</string>
 +    <string name="appearance_blur_mini_player_description">Blur the content behind the mini player and keep its dynamic color. Requires Android 12 or later</string>
 +    <string name="appearance_card_bottom_nav">Card navigation bar</string>
@@ -506,7 +508,7 @@ index 6d23cd3..ef0acc8 100644
 +    <string name="appearance_blur_top_bar_description">Blur the content behind the top bar on main tabs. Requires Android 12 or later</string>
      <!-- Translators: Option label for the floating bottom navigation bar in the Appearance settings. -->
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
-index 1927657..3c678b9 100644
+index 1927657..0e4848b 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
 @@ -71,2 +71,6 @@ val SlimNavBarKey = "slimNavBar"
@@ -516,27 +518,39 @@ index 1927657..3c678b9 100644
 +val BlurTopBarKey = "blurTopBar"
 +val CardNavBarKey = "cardNavBar"
  val FloatingTopBarKey = "floatingTopBar"
+@@ -94,2 +98,3 @@ val ActiveLyricsTextPositionKey = "activeLyricsTextPosition"
+ val ActiveLyricsAboveArtworkKey = "activeLyricsAboveArtwork"
++val LyricsPreviewOnPlayerKey = "lyricsPreviewOnPlayer"
+ val LyricsActiveByRealTimingKey = "lyricsActiveByRealTiming"
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
-index 0aabad8..e2910e1 100644
+index 0aabad8..2ffd70e 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
-@@ -61,2 +61,5 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
+@@ -19,2 +19,3 @@ import com.metrolist.shared.backup.AutoBackupFrequency
+ import com.metrolist.shared.constants.ActiveLyricsAboveArtworkKey
++import com.metrolist.shared.constants.LyricsPreviewOnPlayerKey
+ import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
+@@ -61,2 +62,5 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
  import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
 +import com.metrolist.shared.constants.BlurMiniPlayerKey
 +import com.metrolist.shared.constants.BlurNavBarKey
 +import com.metrolist.shared.constants.BlurTopBarKey
  import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
-@@ -75,2 +78,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
+@@ -75,2 +79,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
  import com.metrolist.shared.constants.CarLightsVividKey
 +import com.metrolist.shared.constants.CardNavBarKey
  import com.metrolist.shared.constants.CastEnabledKey
-@@ -513,2 +517,6 @@ class Settings(
+@@ -513,2 +518,6 @@ class Settings(
      var floatingNavBar by preference(FloatingNavBarKey, false)
 +    var blurNavBar by preference(BlurNavBarKey, false)
 +    var blurMiniPlayer by preference(BlurMiniPlayerKey, false)
 +    var blurTopBar by preference(BlurTopBarKey, false)
 +    var cardNavBar by preference(CardNavBarKey, false)
      var floatingTopBar by preference(FloatingTopBarKey, false)
+@@ -600,2 +609,3 @@ class Settings(
+     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
++    var lyricsPreviewOnPlayer by preference(LyricsPreviewOnPlayerKey, false)
+     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt
 index cd17a37..01e652a 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/BottomSheet.kt
@@ -951,28 +965,99 @@ index c0db689..6b09214 100644
 +
  private val FloatingBarHeight = 64.dp
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
-index 4cea2d9..7b56dbf 100644
+index 4cea2d9..6ce285f 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerLayout.kt
 @@ -72,2 +72,3 @@ import androidx.compose.runtime.mutableIntStateOf
  import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.key
  import androidx.compose.runtime.remember
-@@ -148,2 +149,3 @@ import com.metrolist.shared.model.AgentInfo
+@@ -82,2 +83,3 @@ import androidx.compose.ui.draw.clipToBounds
+ import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.draw.drawWithContent
+ import androidx.compose.ui.focus.FocusRequester
+@@ -85,3 +87,5 @@ import androidx.compose.ui.focus.focusProperties
+ import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.BlendMode
+ import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.CompositingStrategy
+ import androidx.compose.ui.graphics.Color
+@@ -148,2 +152,3 @@ import com.metrolist.shared.model.AgentInfo
  import com.metrolist.shared.model.LyricsEntry
 +import com.metrolist.shared.model.WordTimestamp
  import com.metrolist.shared.model.RepeatMode
-@@ -182,2 +184,5 @@ import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
+@@ -182,2 +187,5 @@ import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
  import com.metrolist.shared.ui.components.lyrics.LyricsView
 +import com.metrolist.shared.ui.components.lyrics.backgroundText
 +import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
 +import com.metrolist.shared.ui.components.lyrics.words.WordLevelLyrics
  import com.metrolist.shared.ui.components.lyrics.contextLyricsText
-@@ -2214,2 +2219,3 @@ internal fun ActiveLyricsLine(
+@@ -2164,2 +2172,3 @@ internal fun LyricsViewWithPosition(
+     isBuffering: Boolean = false,
++    textSizeMultiplier: Float? = null,
+     modifier: Modifier = Modifier,
+@@ -2173,3 +2182,3 @@ internal fun LyricsViewWithPosition(
+         noLyricsText = stringResource(Res.string.lyrics_not_found),
+-        textSizeMultiplier = if (LocalCompactPlayerLyrics.current) 0.9f else 1f,
++        textSizeMultiplier = textSizeMultiplier ?: if (LocalCompactPlayerLyrics.current) 0.9f else 1f,
+         translationProgress = uiState.lyricsTranslationProgress,
+@@ -2214,2 +2223,3 @@ internal fun ActiveLyricsLine(
      hasBackground: Boolean = false,
 +    agents: Map<String, AgentInfo> = emptyMap(),
      aboveArtwork: Boolean = false,
-@@ -2258,2 +2264,55 @@ internal fun ActiveLyricsLine(
+@@ -2222,2 +2232,51 @@ internal fun ActiveLyricsLine(
+     if (!showLyrics || !LyricsUtils.hasPlaybackTiming(lyrics)) return
++    if (Settings.shared.lyricsPreviewOnPlayer) {
++        // Small lyrics screen with faded edges; a tap opens the full one.
++        val uiState by viewModel.uiState.collectWhilePlayerActive(LocalPlayerPositionActive.current)
++        Box(
++            modifier =
++                modifier
++                    .fillMaxWidth()
++                    .height(LyricsPreviewHeight)
++                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
++                    .drawWithContent {
++                        drawContent()
++                        drawRect(
++                            brush =
++                                Brush.verticalGradient(
++                                    0f to Color.Transparent,
++                                    0.22f to Color.Black,
++                                    0.78f to Color.Black,
++                                    1f to Color.Transparent,
++                                ),
++                            blendMode = BlendMode.DstIn,
++                        )
++                    },
++        ) {
++            LyricsViewWithPosition(
++                viewModel = viewModel,
++                lyrics = lyrics,
++                songwriters = uiState.lyricsSongwriters,
++                agents = agents,
++                provider = uiState.lyricsProvider,
++                timingOffsetMs = timingOffsetMs,
++                onSeek = viewModel::seekToPosition,
++                isLoading = uiState.isLyricsLoading,
++                textColor = textColor,
++                isCasting = isCasting,
++                isBuffering = isBuffering,
++                textSizeMultiplier = 0.6f,
++                modifier = Modifier.fillMaxSize(),
++            )
++            // Sits over the lyrics, so a tap opens the lyrics screen instead of seeking.
++            Box(
++                Modifier
++                    .matchParentSize()
++                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
++                        viewModel.setLyricsVisible(true)
++                    },
++            )
++        }
++        return
++    }
+     val lyricsPositionState =
+@@ -2258,2 +2317,55 @@ internal fun ActiveLyricsLine(
  
 +    // Lines that overlap the current one, such as a second singer, are active together.
 +    // Background vocals are shown as a small sub line under the main line.
@@ -1028,7 +1113,7 @@ index 4cea2d9..7b56dbf 100644
 +    }
 +
      val hasVisibleLine = currentLine != null && (!fillHeight || currentLine.text.isNotBlank())
-@@ -2303,5 +2362,15 @@ internal fun ActiveLyricsLine(
+@@ -2303,5 +2415,15 @@ internal fun ActiveLyricsLine(
              val reservedLineHeight = lineHeight * 2
 +            // Each singer keeps the side they have on the full lyrics screen.
 +            val lineAlignments =
@@ -1045,7 +1130,7 @@ index 4cea2d9..7b56dbf 100644
 -                    targetState = currentLine to lineEndTime,
 +                    targetState = activeEntries,
                      transitionSpec = {
-@@ -2317,20 +2386,67 @@ internal fun ActiveLyricsLine(
+@@ -2317,20 +2439,67 @@ internal fun ActiveLyricsLine(
                              .wrapContentHeight(Alignment.CenterVertically),
 -                ) { (line, displayedLineEndTime) ->
 -                    if (line != null) {
@@ -1130,23 +1215,29 @@ index 4cea2d9..7b56dbf 100644
 -                            mainLineOnly = hasBackground,
 -                        )
                      }
-@@ -2352,3 +2468,3 @@ internal fun ActiveLyricsLine(
+@@ -2352,3 +2521,3 @@ internal fun ActiveLyricsLine(
                              text = contextLyricsText(line),
 -                            style = style.copy(fontWeight = FontWeight.Medium),
 +                            style = style.copy(fontWeight = FontWeight.Medium, textAlign = lineAlignments[lyrics.indexOf(line)] ?: alignment),
                              color = lyricColor.copy(alpha = alpha),
-@@ -2406,2 +2522,6 @@ private val ActiveLyricsLineSpacing = 4.dp
+@@ -2406,2 +2575,8 @@ private val ActiveLyricsLineSpacing = 4.dp
  
 +private const val MaxActiveLyricsLines = 2
++
++private val LyricsPreviewHeight = 170.dp
 +
 +private data class ActiveLyricsItem(val entry: LyricsEntry, val endTime: Long, val background: String?, val backgroundWords: List<WordTimestamp>?)
 +
  /** Height of [ActiveLyricsLine] with only its two-line active slot. */
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt
-index c615c3f..c3657f8 100644
+index c615c3f..fcaaef4 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt
-@@ -2743,2 +2743,3 @@ fun PlayerScreen(
+@@ -2710,2 +2710,3 @@ fun PlayerScreen(
+                                                     showActiveLyrics &&
++                                                        !Settings.shared.lyricsPreviewOnPlayer &&
+                                                         hasTimedLyrics &&
+@@ -2743,2 +2744,3 @@ fun PlayerScreen(
                                                          hasBackground = usesFullscreenThumbnail || canvasMinimalUi,
 +                                                        agents = uiState.lyricsAgents,
                                                          aboveArtwork = activeLyricsAboveArtwork,
@@ -1187,4 +1278,29 @@ index f3ac4bd..6dfaad1 100644
 +                        description = stringResource(Res.string.appearance_blur_top_bar_description),
 +                        checked = settings.blurTopBar,
 +                    ) { settings.blurTopBar = it }
+                 }
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/LyricsSettingsRegistration.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/LyricsSettingsRegistration.kt
+index e87bf34..e69f9c6 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/LyricsSettingsRegistration.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/LyricsSettingsRegistration.kt
+@@ -145,2 +145,11 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
+             }
++            if (host.platform != SettingsPlatform.DESKTOP) {
++                switch(
++                    id = "lyricsPreviewOnPlayer",
++                    title = stringResource(Res.string.lyrics_preview_on_player),
++                    description = stringResource(Res.string.lyrics_preview_on_player_desc),
++                    checked = settings.lyricsPreviewOnPlayer,
++                    enabled = settings.showLyricsOnPlayer,
++                ) { settings.lyricsPreviewOnPlayer = it }
++            }
+             switch(
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SettingsOrdering.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SettingsOrdering.kt
+index befa269..c19b50a 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SettingsOrdering.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SettingsOrdering.kt
+@@ -134,3 +134,3 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId):
+                 SettingsPageId.LYRICS to "behavior" -> {
+-                    listOf("showLyricsOnPlayer", "activeLyricsAboveArtwork", "lyricsAutoScroll", "lyricsClickToSeek", "hideStatusBar")
++                    listOf("showLyricsOnPlayer", "activeLyricsAboveArtwork", "lyricsPreviewOnPlayer", "lyricsAutoScroll", "lyricsClickToSeek", "hideStatusBar")
                  }
