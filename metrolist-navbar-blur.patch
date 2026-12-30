@@ -490,11 +490,129 @@ index 1468272..53a0e72 100644
 +                            translationX = dragOffset.value.x * follow
 +                        },
                  onDpadExpand = {
+diff --git a/androidApp/src/main/kotlin/com/metrolist/android/ui/player/MusicVideoSurface.kt b/androidApp/src/main/kotlin/com/metrolist/android/ui/player/MusicVideoSurface.kt
+index 31d8534..92f60be 100644
+--- a/androidApp/src/main/kotlin/com/metrolist/android/ui/player/MusicVideoSurface.kt
++++ b/androidApp/src/main/kotlin/com/metrolist/android/ui/player/MusicVideoSurface.kt
+@@ -5,2 +5,19 @@ package com.metrolist.android.ui.player
+ import android.graphics.Outline
++import android.graphics.Bitmap
++import android.view.TextureView
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.foundation.Canvas
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.ui.draw.BlurredEdgeTreatment
++import androidx.compose.ui.draw.blur
++import androidx.compose.ui.graphics.FilterQuality
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.unit.IntSize
++import com.metrolist.shared.settings.Settings
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
+ import android.view.LayoutInflater
+@@ -227,2 +244,3 @@ fun MusicVideoSurface(
+ 
++    val ambientEnabled = Settings.shared.ambientMode && !cropVideoToFill
+     Box(
+@@ -236,5 +254,19 @@ fun MusicVideoSurface(
+                     },
+-                ).clip(shape)
+-                .then(if (showPlaceholder) Modifier.background(Color.Black) else Modifier),
++                ),
+     ) {
++        if (ambientEnabled && isVideoReady) {
++            AmbientGlow(
++                playerView = playerView,
++                isPlaying = wantsPlayback,
++                intensity = Settings.shared.ambientIntensity / 100f,
++                modifier = Modifier.matchParentSize(),
++            )
++        }
++        Box(
++            modifier =
++                Modifier
++                    .fillMaxSize()
++                    .clip(shape)
++                    .then(if (showPlaceholder) Modifier.background(Color.Black) else Modifier),
++        ) {
+         if (showPlaceholder && videoAlpha < 1f) {
+@@ -330,2 +362,60 @@ fun MusicVideoSurface(
+         }
++        }
++    }
++}
++
++/**
++ * Soft glow of the video colors behind the video. A tiny frame is sampled from the video texture a few times a second,
++ * cross-faded, stretched past the video edges and blurred.
++ */
++@Composable
++private fun AmbientGlow(
++    playerView: PlayerView?,
++    isPlaying: Boolean,
++    intensity: Float,
++    modifier: Modifier = Modifier,
++) {
++    val buffers = remember { Array(2) { Bitmap.createBitmap(AMBIENT_WIDTH, AMBIENT_HEIGHT, Bitmap.Config.ARGB_8888) } }
++    var current by remember { mutableIntStateOf(-1) }
++    var frame by remember { mutableIntStateOf(0) }
++    val fade = remember { Animatable(1f) }
++    val playing by rememberUpdatedState(isPlaying)
++
++    LaunchedEffect(playerView) {
++        val view = playerView ?: return@LaunchedEffect
++        var next = 0
++        while (isActive) {
++            val texture = view.videoSurfaceView as? TextureView
++            if (playing && texture != null && texture.isAvailable) {
++                val target = buffers[next]
++                if (texture.getBitmap(target) != null) {
++                    current = next
++                    next = 1 - next
++                    frame++
++                    launch {
++                        fade.snapTo(0f)
++                        fade.animateTo(1f, tween(AMBIENT_INTERVAL_MS.toInt(), easing = LinearEasing))
++                    }
++                }
++            }
++            delay(AMBIENT_INTERVAL_MS)
++        }
++    }
++
++    if (current < 0) return
++    Canvas(
++        modifier =
++            modifier
++                .graphicsLayer {
++                    scaleX = 1.3f
++                    scaleY = 1.4f
++                    alpha = intensity.coerceIn(0f, 1f)
++                }.blur(32.dp, BlurredEdgeTreatment.Unbounded),
++    ) {
++        frame // read, so a new frame redraws
++        val dst = IntSize(size.width.toInt(), size.height.toInt())
++        val newest = buffers[current].asImageBitmap()
++        val previous = buffers[1 - current].asImageBitmap()
++        drawImage(previous, dstSize = dst, filterQuality = FilterQuality.Low)
++        drawImage(newest, dstSize = dst, alpha = fade.value, filterQuality = FilterQuality.Low)
+     }
+@@ -333,2 +423,6 @@ fun MusicVideoSurface(
+ 
++private const val AMBIENT_WIDTH = 32
++private const val AMBIENT_HEIGHT = 18
++private const val AMBIENT_INTERVAL_MS = 250L
++
+ internal fun musicVideoContainerAspectRatio(videoAspectRatio: Float?): Float =
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 6d23cd3..0582d75 100644
+index 6d23cd3..25564aa 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -1200,2 +1200,17 @@
+@@ -1200,2 +1200,20 @@
      <string name="appearance_slim_bottom_nav_description">Remove labels from the navigation bar</string>
 +    <string name="appearance_blur_bottom_nav">Blur navigation bar</string>
 +    <string name="appearance_blur_bottom_nav_description">Blur the content behind the navigation bar. Requires Android 12 or later</string>
@@ -505,6 +623,9 @@ index 6d23cd3..0582d75 100644
 +    <string name="lyrics_preview_bg_gap">Lyrics preview sub lyrics gap</string>
 +    <string name="lyrics_preview_min_overlap">Lyrics preview second line delay</string>
 +    <string name="lyrics_preview_item_gap">Lyrics preview line gap</string>
++    <string name="ambient_mode">Ambient mode</string>
++    <string name="ambient_mode_description">Cast a soft glow of the video colors around the music video, like on YouTube</string>
++    <string name="ambient_intensity">Ambient glow intensity</string>
 +    <string name="appearance_blur_mini_player">Blur mini player</string>
 +    <string name="appearance_blur_mini_player_description">Blur the content behind the mini player and keep its dynamic color. Requires Android 12 or later</string>
 +    <string name="appearance_card_bottom_nav">Card navigation bar</string>
@@ -513,17 +634,19 @@ index 6d23cd3..0582d75 100644
 +    <string name="appearance_blur_top_bar_description">Blur the content behind the top bar on main tabs. Requires Android 12 or later</string>
      <!-- Translators: Option label for the floating bottom navigation bar in the Appearance settings. -->
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
-index 1927657..535d095 100644
+index 1927657..df20476 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/constants/PreferenceKeys.kt
-@@ -71,2 +71,6 @@ val SlimNavBarKey = "slimNavBar"
+@@ -71,2 +71,8 @@ val SlimNavBarKey = "slimNavBar"
  val FloatingNavBarKey = "floatingNavBar"
 +val BlurNavBarKey = "blurNavBar"
 +val BlurMiniPlayerKey = "blurMiniPlayer"
++val AmbientModeKey = "ambientMode"
++val AmbientIntensityKey = "ambientIntensity"
 +val BlurTopBarKey = "blurTopBar"
 +val CardNavBarKey = "cardNavBar"
  val FloatingTopBarKey = "floatingTopBar"
-@@ -94,2 +98,8 @@ val ActiveLyricsTextPositionKey = "activeLyricsTextPosition"
+@@ -94,2 +100,8 @@ val ActiveLyricsTextPositionKey = "activeLyricsTextPosition"
  val ActiveLyricsAboveArtworkKey = "activeLyricsAboveArtwork"
 +val LyricsPreviewOnPlayerKey = "lyricsPreviewOnPlayer"
 +val LyricsPreviewTextSizeKey = "lyricsPreviewTextSize"
@@ -533,7 +656,7 @@ index 1927657..535d095 100644
 +val LyricsPreviewMinOverlapKey = "lyricsPreviewMinOverlapMs"
  val LyricsActiveByRealTimingKey = "lyricsActiveByRealTiming"
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
-index 0aabad8..7a59e3a 100644
+index 0aabad8..cf4b11f 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
 @@ -19,2 +19,8 @@ import com.metrolist.shared.backup.AutoBackupFrequency
@@ -545,24 +668,28 @@ index 0aabad8..7a59e3a 100644
 +import com.metrolist.shared.constants.LyricsPreviewOnPlayerKey
 +import com.metrolist.shared.constants.LyricsPreviewTextSizeKey
  import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
-@@ -61,2 +67,5 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
+@@ -61,2 +67,7 @@ import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
  import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
++import com.metrolist.shared.constants.AmbientIntensityKey
++import com.metrolist.shared.constants.AmbientModeKey
 +import com.metrolist.shared.constants.BlurMiniPlayerKey
 +import com.metrolist.shared.constants.BlurNavBarKey
 +import com.metrolist.shared.constants.BlurTopBarKey
  import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
-@@ -75,2 +84,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
+@@ -75,2 +86,3 @@ import com.metrolist.shared.constants.CarLightsRearRoleKey
  import com.metrolist.shared.constants.CarLightsVividKey
 +import com.metrolist.shared.constants.CardNavBarKey
  import com.metrolist.shared.constants.CastEnabledKey
-@@ -513,2 +523,6 @@ class Settings(
+@@ -513,2 +525,8 @@ class Settings(
      var floatingNavBar by preference(FloatingNavBarKey, false)
 +    var blurNavBar by preference(BlurNavBarKey, false)
 +    var blurMiniPlayer by preference(BlurMiniPlayerKey, false)
++    var ambientMode by preference(AmbientModeKey, false)
++    var ambientIntensity by preference(AmbientIntensityKey, 60f)
 +    var blurTopBar by preference(BlurTopBarKey, false)
 +    var cardNavBar by preference(CardNavBarKey, false)
      var floatingTopBar by preference(FloatingTopBarKey, false)
-@@ -600,2 +614,8 @@ class Settings(
+@@ -600,2 +618,8 @@ class Settings(
      var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
 +    var lyricsPreviewOnPlayer by preference(LyricsPreviewOnPlayerKey, false)
 +    var lyricsPreviewTextSize by preference(LyricsPreviewTextSizeKey, 60f)
@@ -1389,10 +1516,10 @@ index c615c3f..fcaaef4 100644
 +                                                        agents = uiState.lyricsAgents,
                                                          aboveArtwork = activeLyricsAboveArtwork,
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
-index f3ac4bd..6dfaad1 100644
+index f3ac4bd..d6909b6 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/AppearanceSettingsRegistration.kt
-@@ -510,2 +510,24 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
+@@ -510,2 +510,40 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                  ) { settings.slimNavBar = it }
 +                if (host.platform == SettingsPlatform.ANDROID) {
 +                    switch(
@@ -1415,9 +1542,25 @@ index f3ac4bd..6dfaad1 100644
 +                        checked = settings.cardNavBar,
 +                        enabled = !settings.floatingNavBar,
 +                    ) { settings.cardNavBar = it }
++                    switch(
++                        id = "ambientMode",
++                        title = stringResource(Res.string.ambient_mode),
++                        description = stringResource(Res.string.ambient_mode_description),
++                        checked = settings.ambientMode,
++                    ) { settings.ambientMode = it }
++                    inlineSlider(
++                        id = "ambientIntensity",
++                        title = stringResource(Res.string.ambient_intensity),
++                        valueLabel = "${settings.ambientIntensity.roundToInt()}%",
++                        value = settings.ambientIntensity,
++                        defaultValue = settings.defaultValue(settings::ambientIntensity),
++                        range = 20f..100f,
++                        steps = 7,
++                        enabled = settings.ambientMode,
++                    ) { settings.ambientIntensity = (it / 10f).roundToInt() * 10f }
 +                }
                  switch(
-@@ -523,2 +545,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
+@@ -523,2 +561,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                      ) { settings.floatingTopBar = it }
 +                    switch(
 +                        id = "blurTopBar",
